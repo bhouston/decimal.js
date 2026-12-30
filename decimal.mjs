@@ -10,8 +10,12 @@
 // -----------------------------------  EDITABLE DEFAULTS  ------------------------------------ //
 
 
-  // The maximum exponent magnitude.
-  // The limit on the value of `toExpNeg`, `toExpPos`, `minE` and `maxE`.
+const BASE = 1e7,
+  LOG_BASE = 7,
+  POWERS_OF_10 = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000];
+
+// The maximum exponent magnitude.
+// The limit on the value of `toExpNeg`, `toExpPos`, `minE` and `maxE`.
 var EXP_LIMIT = 9e15,                      // 0 to 9e15
 
   // The limit on the value of `precision`, and on the value of the first argument to
@@ -124,8 +128,6 @@ var EXP_LIMIT = 9e15,                      // 0 to 9e15
   isOctal = /^0o([0-7]+(\.[0-7]*)?|\.[0-7]+)(p[+-]?\d+)?$/i,
   isDecimal = /^(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i,
 
-  BASE = 1e7,
-  LOG_BASE = 7,
   MAX_SAFE_INTEGER = 9007199254740991,
 
   // The limit on the argument to `rootn`. It must be less than 2^31 as `checkInt32` is used.
@@ -339,21 +341,7 @@ P.cubeRoot = P.cbrt = function () {
  *
  */
 P.decimalPlaces = P.dp = function () {
-  var w,
-    d = this.d,
-    n = NaN;
-
-  if (d) {
-    w = d.length - 1;
-    n = (w - mathfloor(this.e / LOG_BASE)) * LOG_BASE;
-
-    // Subtract the number of trailing zeros of the last word.
-    w = d[w];
-    if (w) for (; w % 10 == 0; w /= 10) n--;
-    if (n < 0) n = 0;
-  }
-
-  return n;
+  return this.d ? countDecimalPlaces(this.d, this.e) : NaN;
 };
 
 
@@ -781,7 +769,7 @@ P.isFinite = function () {
  *
  */
 P.isInteger = P.isInt = function () {
-  return !!this.d && mathfloor(this.e / LOG_BASE) > this.d.length - 2;
+  return !!this.d && isWhole(this.d, this.e);
 };
 
 
@@ -1023,8 +1011,8 @@ P.modulo = P.mod = function (y) {
   }
 
   // Express the gap in base 1e7 digits so it is always a safe integer.
-  xe = mathfloor(x.e / LOG_BASE) - x.d.length + 1;
-  ye = mathfloor(y.e / LOG_BASE) - y.d.length + 1;
+  xe = getWordExponent(x.e) - x.d.length + 1;
+  ye = getWordExponent(y.e) - y.d.length + 1;
   shift = xe - ye;
 
   // Only reduce a large gap, as for a smaller one the division below is about as fast or faster.
@@ -1551,7 +1539,7 @@ P.toFixed = function (dp, rm) {
  *
  */
 P.toFormat = function (dp, rm, options) {
-  var fmt, i, isNeg, k, max, min, parts, sep, size, str,
+  var fmt, isNeg, k, max, min, parts, size, str,
     x = this;
 
   if (options == null) {
@@ -1592,25 +1580,9 @@ P.toFormat = function (dp, rm, options) {
     parts = str.split('.');
 
     // Rounding to `max` places may leave trailing zeros. Remove those that `min` doesn't require.
-    if (parts[1] && min !== void 0) {
-      for (k = parts[1].length; k > min && parts[1].charAt(k - 1) == '0';) k--;
-      parts[1] = parts[1].slice(0, k);
-    }
+    if (parts[1] && min !== void 0) parts[1] = removeTrailingZeros(parts[1], min);
 
-    str = parts[0];
-    size = fmt.groupSize;
-
-    // `i` is the number of integer digits to the left of the primary group.
-    i = str.length - size;
-
-    if (size && i > 0) {
-      sep = fmt.groupSeparator;
-      size = fmt.secondaryGroupSize || size;
-      k = i % size || size;
-      str = parts[0].slice(0, k);
-      for (; k < i; k += size) str += sep + parts[0].slice(k, k + size);
-      str += sep + parts[0].slice(i);
-    }
+    str = groupDigits(parts[0], fmt.groupSize, fmt.secondaryGroupSize, fmt.groupSeparator);
 
     if (parts[1]) {
       size = fmt.fractionGroupSize || parts[1].length;
@@ -1638,7 +1610,7 @@ P.toFormat = function (dp, rm, options) {
  *
  */
 P.toFraction = function (maxD) {
-  var d, d0, d1, d2, e, k, n, n0, n1, q, xn, xden,
+  var d, d0, d1, d2, e, n, n0, n1, q, xn, xden,
     x = this,
     xd = x.d,
     Ctor = x.constructor;
@@ -1667,8 +1639,7 @@ P.toFraction = function (maxD) {
 
   d = toDec(0);
   e = d.e = getPrecision(xd) - x.e - 1;
-  k = e % LOG_BASE;
-  d.d[0] = mathpow(10, k < 0 ? LOG_BASE + k : k);
+  d.d[0] = getPowerOfTenWord(e);
 
   // d is 10**e, the minimum max-denominator needed.
   if (maxD == null || compareTo(maxD, d) > 0) maxD = e > 0 ? d : n1;
@@ -1879,7 +1850,7 @@ P.toPower = P.pow = function (y) {
   if (y.eq(1)) return finalise(x, p, rm);
 
   // y exponent
-  e = mathfloor(y.e / LOG_BASE);
+  e = getWordExponent(y.e);
 
   // If y is a small integer use the 'exponentiation by squaring' algorithm.
   // Calculate x^k to sd = p + e significant digits plus guard digits, starting with e = 0. If no
@@ -2245,7 +2216,7 @@ function times(x, y, p, rm) {
 
 // Return `y` set to `x` plus `y`. As `subtractFrom`.
 function addTo(x, y, p, rm) {
-  var carry, d, e, i, k, len, xd, yd;
+  var d, e, i, k, len, xd, yd;
 
   // If signs differ...
   if (x.s != y.s) {
@@ -2272,8 +2243,8 @@ function addTo(x, y, p, rm) {
   // x and y are finite, non-zero numbers with the same sign.
 
   // Calculate base 1e7 exponents.
-  k = mathfloor(x.e / LOG_BASE);
-  e = mathfloor(y.e / LOG_BASE);
+  k = getWordExponent(x.e);
+  e = getWordExponent(y.e);
 
   xd = xd.slice();
   i = k - e;
@@ -2306,27 +2277,12 @@ function addTo(x, y, p, rm) {
     d.reverse();
   }
 
-  len = xd.length;
-  i = yd.length;
+  // The first argument is the longer array.
+  len = Math.max(xd.length, yd.length);
+  xd = xd.length < yd.length ? addWords(yd, xd) : addWords(xd, yd);
 
-  // If yd is longer than xd, swap xd and yd so xd points to the longer array.
-  if (len - i < 0) {
-    i = len;
-    d = yd;
-    yd = xd;
-    xd = d;
-  }
-
-  // Only start adding at yd.length - 1 as the further digits of xd can be left as they are.
-  for (carry = 0; i;) {
-    carry = (xd[--i] = xd[i] + yd[i] + carry) / BASE | 0;
-    xd[i] %= BASE;
-  }
-
-  if (carry) {
-    xd.unshift(carry);
-    ++e;
-  }
+  // Was there a carry out of the first word?
+  if (xd.length > len) ++e;
 
   // Remove trailing zeros.
   // No need to check for zero, as +x + +y != 0 && -x + -y != 0
@@ -2571,30 +2527,23 @@ function artanh(x, p) {
 
 
 function digitsToString(d) {
-  var i, k, ws,
-    indexOfLastWord = d.length - 1,
-    str = '',
-    w = d[0];
+  const last = d.length - 1;
+  let str = '';
+  let w = d[last];
 
-  if (indexOfLastWord > 0) {
-    str += w;
-    for (i = 1; i < indexOfLastWord; i++) {
-      ws = d[i] + '';
-      k = LOG_BASE - ws.length;
-      if (k) str += getZeroString(k);
-      str += ws;
+  if (last > 0) {
+    str += d[0];
+    for (let i = 1; i < last; i++) {
+      const ws = d[i] + '';
+      str += getZeroString(LOG_BASE - ws.length) + ws;
     }
-
-    w = d[i];
-    ws = w + '';
-    k = LOG_BASE - ws.length;
-    if (k) str += getZeroString(k);
+    str += getZeroString(LOG_BASE - (w + '').length);
   } else if (w === 0) {
     return '0';
   }
 
   // Remove trailing zeros of last w.
-  for (; w % 10 === 0;) w /= 10;
+  while (w % 10 === 0) w = Math.floor(w / 10);
 
   return str + w;
 }
@@ -2602,7 +2551,7 @@ function digitsToString(d) {
 
 function checkInt32(i, min, max) {
   if (i !== ~~i || i < min || i > max) {
-    throw Error(invalidArgument + i);
+    throw new Error('[DecimalError] Invalid argument: ' + i);
   }
 }
 
@@ -2659,7 +2608,7 @@ function getFormat(base, obj) {
       if (v === void 0) {
         v = base[k];
       } else if (typeof v != typeof defaults[k] ||
-        typeof v == 'number' && (mathfloor(v) !== v || v < 0 || v > MAX_DIGITS)) {
+        typeof v == 'number' && !isIntegerWithin(v, 0, MAX_DIGITS)) {
         throw Error(invalidArgument + k + ': ' + v);
       }
       fmt[k] = v;
@@ -2680,51 +2629,41 @@ function getFormat(base, obj) {
  * rounding mode only runs of nines or zeros matter: pass `rm` as 1.
  */
 function checkRoundingDigits(d, i, rm) {
-  var di, k, r, rd;
 
-  // Get the length of the first word of the array d.
-  for (k = d[0]; k >= 10; k /= 10) --i;
+  // The index that the digit would have if the first word had 7 digits.
+  const pos = i + LOG_BASE - countDigits(d[0]);
+  const di = Math.floor(pos / LOG_BASE);
+  const five = getFiveDigits(
+    di < d.length ? d[di] : 0,
+    di + 1 < d.length ? d[di + 1] : 0,
+    pos % LOG_BASE
+  );
 
-  // Is the rounding digit in the first word of d?
-  if (--i < 0) {
-    i += LOG_BASE;
-    di = 0;
-  } else {
-    di = Math.ceil((i + 1) / LOG_BASE);
-    i %= LOG_BASE;
-  }
+  return five === 0 || five === 50000 || five === (rm < 4 ? 99999 : 49999);
+}
 
-  // i is the index (0 - 6) of the rounding digit.
-  // E.g. if within the word 3487563 the first rounding digit is 5,
-  // then i = 4, k = 1000, rd = 3487563 % 1000 = 563
-  k = mathpow(10, LOG_BASE - i);
-  rd = d[di] % k | 0;
 
-  if (i < 3) {
-    if (i == 0) rd = rd / 100 | 0;
-    else if (i == 1) rd = rd / 10 | 0;
-    r = rm < 4 && rd == 99999 || rm > 3 && rd == 49999 || rd == 50000 || rd == 0;
-  } else {
-    r = (rm < 4 && rd + 1 == k || rm > 3 && rd + 1 == k / 2) &&
-      (d[di + 1] / k / 100 | 0) == mathpow(10, i - 2) - 1 ||
-        (rd == k / 2 || rd == 0) && (d[di + 1] / k / 100 | 0) == 0;
-  }
+// Return the five digits that start at index `i`, 0 to 6, of the word `w0`, followed by the word `w1`.
+// E.g. if the words are 3487563 and 1200000, and i is 4, the digits are 56312.
+function getFiveDigits(w0, w1, i) {
+  const rd = w0 % POWERS_OF_10[LOG_BASE - i];
 
-  return r;
+  return i < 3
+    ? Math.floor(rd / POWERS_OF_10[2 - i])
+    : rd * POWERS_OF_10[i - 2] + Math.floor(w1 / POWERS_OF_10[9 - i]);
 }
 
 
 // Return the same as `x.cmp(y)`, where `y` is a Decimal or a Dec.
 function compareTo(x, y) {
-  var i, j, xdL, ydL,
-    xd = x.d,
+  const xd = x.d,
     yd = y.d,
     xs = x.s,
     ys = y.s;
 
   // Either NaN or ±Infinity?
   if (!xd || !yd) {
-    return !xs || !ys ? NaN : xs !== ys ? xs : xd === yd ? 0 : !xd ^ xs < 0 ? 1 : -1;
+    return !xs || !ys ? NaN : xs !== ys ? xs : !xd && !yd ? 0 : !xd !== xs < 0 ? 1 : -1;
   }
 
   // Either zero?
@@ -2734,18 +2673,19 @@ function compareTo(x, y) {
   if (xs !== ys) return xs;
 
   // Compare exponents.
-  if (x.e !== y.e) return x.e > y.e ^ xs < 0 ? 1 : -1;
+  if (x.e !== y.e) return x.e > y.e !== xs < 0 ? 1 : -1;
 
-  xdL = xd.length;
-  ydL = yd.length;
+  const xdL = xd.length;
+  const ydL = yd.length;
+  const len = xdL < ydL ? xdL : ydL;
 
   // Compare digit by digit.
-  for (i = 0, j = xdL < ydL ? xdL : ydL; i < j; ++i) {
-    if (xd[i] !== yd[i]) return xd[i] > yd[i] ^ xs < 0 ? 1 : -1;
+  for (let i = 0; i < len; ++i) {
+    if (xd[i] !== yd[i]) return xd[i] > yd[i] !== xs < 0 ? 1 : -1;
   }
 
   // Compare lengths.
-  return xdL === ydL ? 0 : xdL > ydL ^ xs < 0 ? 1 : -1;
+  return xdL === ydL ? 0 : xdL > ydL !== xs < 0 ? 1 : -1;
 }
 
 
@@ -2753,25 +2693,28 @@ function compareTo(x, y) {
 // Eg. convertBase('255', 10, 16) returns [15, 15].
 // Eg. convertBase('ff', 16, 10) returns [2, 5, 5].
 function convertBase(str, baseIn, baseOut) {
-  var j,
-    arr = [0],
-    arrL,
-    i = 0,
-    strL = str.length;
+  const arr = [0];
 
-  for (; i < strL;) {
-    for (arrL = arr.length; arrL--;) arr[arrL] *= baseIn;
-    arr[0] += NUMERALS.indexOf(str.charAt(i++));
-    for (j = 0; j < arr.length; j++) {
-      if (arr[j] > baseOut - 1) {
-        if (arr[j + 1] === void 0) arr[j + 1] = 0;
-        arr[j + 1] += arr[j] / baseOut | 0;
-        arr[j] %= baseOut;
-      }
+  for (let i = 0; i < str.length; i++) {
+    let carry = '0123456789abcdef'.indexOf(str.charAt(i));
+
+    // Multiply by baseIn and add the digit.
+    for (let j = 0; j < arr.length; j++) {
+      const w = arr[j] * baseIn + carry;
+      carry = Math.trunc(w / baseOut);
+      arr[j] = w % baseOut;
+    }
+
+    while (carry > 0) {
+      arr.push(carry % baseOut);
+      carry = Math.floor(carry / baseOut);
     }
   }
 
-  return arr.reverse();
+  const res = [];
+  for (let i = arr.length - 1; i >= 0; i--) res.push(arr[i]);
+
+  return res;
 }
 
 
@@ -2913,55 +2856,6 @@ function cosine(x, p) {
  * If `base` is given, perform the division in that base, without rounding, and set `inexact`.
  */
 var divide = (function () {
-
-  // Assumes non-zero x and k, and hence non-zero result.
-  function multiplyInteger(x, k, base) {
-    var temp,
-      carry = 0,
-      i = x.length;
-
-    for (x = x.slice(); i--;) {
-      temp = x[i] * k + carry;
-      x[i] = temp % base | 0;
-      carry = temp / base | 0;
-    }
-
-    if (carry) x.unshift(carry);
-
-    return x;
-  }
-
-  function compare(a, b, aL, bL) {
-    var i, r;
-
-    if (aL != bL) {
-      r = aL > bL ? 1 : -1;
-    } else {
-      for (i = r = 0; i < aL; i++) {
-        if (a[i] != b[i]) {
-          r = a[i] > b[i] ? 1 : -1;
-          break;
-        }
-      }
-    }
-
-    return r;
-  }
-
-  function subtract(a, b, aL, base) {
-    var i = 0;
-
-    // Subtract b from a.
-    for (; aL--;) {
-      a[aL] -= i;
-      i = a[aL] < b[aL] ? 1 : 0;
-      a[aL] = i * base + a[aL] - b[aL];
-    }
-
-    // Remove leading zeros.
-    for (; !a[0] && a.length > 1;) a.shift();
-  }
-
   return function (x, y, p, rm, dp, base) {
     var cmp, e, i, k, logBase, more, prod, prodL, q, qd, rem, remL, rem0, sd, t, xi, xL, yd0,
       yL, yz,
@@ -3090,7 +2984,7 @@ var divide = (function () {
                 k--;
 
                 // Subtract divisor from product.
-                subtract(prod, yL < prodL ? yz : yd, prodL, base);
+                prod = subtract(prod, yL < prodL ? yz : yd, prodL, base);
               }
             } else {
 
@@ -3105,7 +2999,7 @@ var divide = (function () {
             if (prodL < remL) prod.unshift(0);
 
             // Subtract product from remainder.
-            subtract(rem, prod, remL, base);
+            rem = subtract(rem, prod, remL, base);
 
             // If product was < previous remainder.
             if (cmp == -1) {
@@ -3119,7 +3013,7 @@ var divide = (function () {
                 k++;
 
                 // Subtract divisor from remainder.
-                subtract(rem, yL < remL ? yz : yd, remL, base);
+                rem = subtract(rem, yL < remL ? yz : yd, remL, base);
               }
             }
 
@@ -3156,8 +3050,7 @@ var divide = (function () {
     } else {
 
       // To calculate q.e, first get the number of digits of qd[0].
-      for (i = 1, k = qd[0]; k >= 10; k /= 10) i++;
-      q.e = i + e * logBase - 1;
+      q.e = countDigits(qd[0]) + e * logBase - 1;
 
       roundTo(q, dp ? p + q.e + 1 : p, rm, more);
     }
@@ -3165,6 +3058,83 @@ var divide = (function () {
     return q;
   };
 })();
+
+
+// Return the array of words `x` times `k`, for use by `divide`. Assumes non-zero x and k, and hence
+// non-zero result.
+function multiplyInteger(x, k, base) {
+  const words = [];
+  let carry = 0;
+
+  for (let i = x.length - 1; i >= 0; i--) {
+    const temp = x[i] * k + carry;
+    words.push(temp % base);
+    carry = Math.floor(temp / base);
+  }
+
+  if (carry > 0) words.push(carry);
+
+  const res = [];
+  for (let i = words.length - 1; i >= 0; i--) res.push(words[i]);
+
+  return res;
+}
+
+
+// Compare the first `aL` words of `a` with the first `bL` words of `b`, for use by `divide`.
+function compare(a, b, aL, bL) {
+  if (aL != bL) return aL > bL ? 1 : -1;
+
+  for (let i = 0; i < aL; i++) {
+    if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
+  }
+
+  return 0;
+}
+
+
+// Return the first `aL` words of `a` minus those of `b`, without leading zeros, for use by `divide`.
+function subtract(a, b, aL, base) {
+  const words = [];
+  let borrow = 0;
+
+  // Subtract b from a.
+  for (let i = aL - 1; i >= 0; i--) {
+    const w = a[i] - borrow;
+    borrow = w < b[i] ? 1 : 0;
+    words.push(borrow * base + w - b[i]);
+  }
+
+  // Remove leading zeros.
+  let k = aL - 1;
+  while (k > 0 && words[k] === 0) k--;
+
+  const res = [];
+  for (let j = k; j >= 0; j--) res.push(words[j]);
+
+  return res;
+}
+
+
+// Return the sum of the arrays of words `xd` and `yd`, where `yd` is not longer than `xd` and they start
+// at the same exponent. If there is a carry out of the first word the result is one word longer.
+function addWords(xd, yd) {
+  const words = [];
+  let carry = 0;
+
+  for (let i = xd.length - 1; i >= 0; i--) {
+    const sum = xd[i] + (i < yd.length ? yd[i] : 0) + carry;
+    carry = sum < BASE ? 0 : 1;
+    words.push(sum < BASE ? sum : sum - BASE);
+  }
+
+  if (carry > 0) words.push(carry);
+
+  const res = [];
+  for (let i = words.length - 1; i >= 0; i--) res.push(words[i]);
+
+  return res;
+}
 
 
 /*
@@ -3180,7 +3150,7 @@ var divide = (function () {
  * there were 15. The last word of the integer D holds its units digit.
  */
 function factorTwosAndFives(x) {
-  var d, f, k, m, n,
+  var f, m, n,
     str = digitsToString(x.d),
     u = x.e + 1 - str.length,
     v = u;
@@ -3191,9 +3161,7 @@ function factorTwosAndFives(x) {
     x = toDec(str);
 
     do {
-      d = x.d;
-      k = d.length;
-      n = d[k - 1] + (k > 1 ? d[k - 2] * BASE : 0) + (k > 2 ? d[k - 3] % 10 * BASE * BASE : 0);
+      n = getLast15Digits(x.d);
       for (m = 0; m < 15 && n % f == 0; m++) n /= f;
       x = times(x, mathpow(10 / f, m) + 'e-' + m);
       if (f == 2) u += m;
@@ -3204,6 +3172,17 @@ function factorTwosAndFives(x) {
   }
 
   return [str, u, v];
+}
+
+
+// Return the last 15 digits of the integer whose base 1e7 words are given.
+function getLast15Digits(digits) {
+  const k = digits.length;
+  const units = digits[k - 1];
+  const middle = k > 1 ? digits[k - 2] : 0;
+  const top = k > 2 ? digits[k - 3] % 10 : 0;
+
+  return units + middle * BASE + top * BASE * BASE;
 }
 
 
@@ -3238,15 +3217,13 @@ function finalise(x, sd, rm, isTruncated) {
 
 // Unsigned. Exponential notation, with trailing zeros to `sd` significant digits if specified.
 function toStringExponential(x, sd) {
-  var k, len, str;
-
   if (!x.d) return nonFiniteToString(x);
 
-  str = digitsToString(x.d);
-  len = str.length;
+  let str = digitsToString(x.d);
+  const len = str.length;
 
-  if ((k = sd - len) > 0) {
-    str = str.charAt(0) + '.' + str.slice(1) + getZeroString(k);
+  if (sd !== undefined && sd > len) {
+    str = str.charAt(0) + '.' + str.slice(1) + getZeroString(sd - len);
   } else if (len > 1) {
     str = str.charAt(0) + '.' + str.slice(1);
   }
@@ -3257,25 +3234,23 @@ function toStringExponential(x, sd) {
 
 // Unsigned. Fixed-point notation, with trailing zeros to `sd` significant digits if specified.
 function toStringFixed(x, sd) {
-  var k, len, str,
-    e = x.e;
-
   if (!x.d) return nonFiniteToString(x);
 
-  str = digitsToString(x.d);
-  len = str.length;
+  const e = x.e;
+  let str = digitsToString(x.d);
+  const len = str.length;
 
   if (e < 0) {
     str = '0.' + getZeroString(-e - 1) + str;
-    if ((k = sd - len) > 0) str += getZeroString(k);
+    if (sd !== undefined && sd > len) str += getZeroString(sd - len);
   } else if (e >= len) {
     str += getZeroString(e + 1 - len);
-    if ((k = sd - e - 1) > 0) str = str + '.' + getZeroString(k);
+    if (sd !== undefined && sd > e + 1) str = str + '.' + getZeroString(sd - e - 1);
   } else {
-    if ((k = e + 1) < len) str = str.slice(0, k) + '.' + str.slice(k);
-    if ((k = sd - len) > 0) {
+    if (e + 1 < len) str = str.slice(0, e + 1) + '.' + str.slice(e + 1);
+    if (sd !== undefined && sd > len) {
       if (e + 1 === len) str += '.';
-      str += getZeroString(k);
+      str += getZeroString(sd - len);
     }
   }
 
@@ -3302,11 +3277,54 @@ function getAngle(Ctor, k, s) {
 
 // Calculate the base 10 exponent from the base 1e7 exponent.
 function getBase10Exponent(digits, e) {
-  var w = digits[0];
 
   // Add the number of digits of the first word of the digits array.
-  for ( e *= LOG_BASE; w >= 10; w /= 10) e++;
-  return e;
+  return e * LOG_BASE + countDigits(digits[0]) - 1;
+}
+
+
+// Return the base 1e7 exponent of a number with base 10 exponent `e`.
+function getWordExponent(e) {
+  return Math.floor(e / LOG_BASE);
+}
+
+
+// Return the only word of the number 10^e.
+function getPowerOfTenWord(e) {
+  const k = e % LOG_BASE;
+  return POWERS_OF_10[k < 0 ? LOG_BASE + k : k];
+}
+
+
+// Return the number of digits of the word `w`.
+function countDigits(w) {
+  let n = 1, k = 10;
+  for (; k <= w; k *= 10) n++;
+  return n;
+}
+
+
+// Return the number of trailing zeros of the non-zero word `w`.
+function countTrailingZeros(w) {
+  let n = 0, k = 10;
+  for (; w % k === 0; k *= 10) n++;
+  return n;
+}
+
+
+// Return the number of decimal places of the number with the given digits and base 10 exponent.
+function countDecimalPlaces(d, e) {
+  const last = d.length - 1;
+  const w = d[last];
+  const n = (last - getWordExponent(e)) * LOG_BASE - (w ? countTrailingZeros(w) : 0);
+
+  return n < 0 ? 0 : n;
+}
+
+
+// Return true if the number with the given digits and base 10 exponent is an integer.
+function isWhole(d, e) {
+  return getWordExponent(e) > d.length - 2;
 }
 
 
@@ -3336,29 +3354,54 @@ function getPi(sd) {
 
 
 function getPrecision(digits) {
-  var w = digits.length - 1,
-    len = w * LOG_BASE + 1;
+  const last = digits.length - 1;
+  const w = digits[last];
+  let len = last * LOG_BASE + 1;
 
-  w = digits[w];
-
-  // If non-zero...
-  if (w) {
-
-    // Subtract the number of trailing zeros of the last word.
-    for (; w % 10 == 0; w /= 10) len--;
-
-    // Add the number of digits of the first word.
-    for (w = digits[0]; w >= 10; w /= 10) len++;
-  }
+  // If non-zero, subtract the number of trailing zeros of the last word and add the number of digits
+  // of the first word.
+  if (w) len += countDigits(digits[0]) - 1 - countTrailingZeros(w);
 
   return len;
 }
 
 
 function getZeroString(k) {
-  var z = '';
-  for (; k > 0; k--) z += '0';
+  let z = '';
+  for (let i = 0; i < k; i++) z += '0';
   return z;
+}
+
+
+// Return the string of digits `str` without the trailing zeros after the first `min` digits.
+function removeTrailingZeros(str, min) {
+  let k = str.length;
+  while (k > min && str.charAt(k - 1) === '0') k--;
+  return str.slice(0, k);
+}
+
+
+// Return the string of integer digits `str` with `sep` between its groups. `size` is the size of the
+// last group and `secondary` that of the others, or 0 to use `size`. If `size` is 0 there are no groups.
+function groupDigits(str, size, secondary, sep) {
+
+  // `i` is the number of integer digits to the left of the primary group.
+  const i = str.length - size;
+
+  if (size === 0 || i <= 0) return str;
+
+  const next = secondary || size;
+  let k = i % next || next;
+  let res = str.slice(0, k);
+  for (; k < i; k += next) res += sep + str.slice(k, k + next);
+
+  return res + sep + str.slice(i);
+}
+
+
+// Return true if `v` is an integer in the range `min` to `max` inclusive.
+function isIntegerWithin(v, min, max) {
+  return Math.floor(v) === v && v >= min && v <= max;
 }
 
 
@@ -3460,7 +3503,7 @@ function intPow(x, n, p) {
   var r = ONE,
 
     // Max n of 9007199254740991 takes 53 loop iterations.
-    k = Math.ceil(p / LOG_BASE + 4);
+    k = getGuardedLength(p);
 
   intPowTruncated = false;
 
@@ -3485,6 +3528,13 @@ function intPow(x, n, p) {
   }
 
   return r;
+}
+
+
+// Return the number of words that hold at least `p` digits plus 22 guard digits. The first word may
+// have only one digit.
+function getGuardedLength(p) {
+  return Math.ceil(p / LOG_BASE) + 4;
 }
 
 
@@ -3560,8 +3610,10 @@ function isIntPow(x, n, str) {
 
 
 function isOdd(n) {
+  const i = getWordExponent(n.e);
+
   // The units word may be an implicit zero.
-  return n.d[mathfloor(n.e / LOG_BASE)] & 1;
+  return i < n.d.length ? n.d[i] & 1 : 0;
 }
 
 
@@ -3783,7 +3835,7 @@ function multiplyBy(x, y) {
     return y;
   }
 
-  e = mathfloor(x.e / LOG_BASE) + mathfloor(y.e / LOG_BASE);
+  e = getWordExponent(x.e) + getWordExponent(y.e);
   xdL = xd.length;
   ydL = yd.length;
 
@@ -3842,7 +3894,7 @@ function multiplyBy(x, y) {
 // ±Infinity, NaN.
 function nonFiniteToString(x) {
   // Unsigned.
-  return String(x.s * x.s / 0);
+  return x.s ? 'Infinity' : 'NaN';
 }
 
 
@@ -3896,8 +3948,7 @@ function parseDigits(x, str, e, i) {
 
     // e is the base 10 exponent.
     // i is where to slice str to get the first word of the digits array.
-    i = (e + 1) % LOG_BASE;
-    if (e < 0) i += LOG_BASE;
+    i = getFirstWordLength(e);
 
     if (i < len) {
       if (i) x.d.push(+str.slice(0, i));
@@ -3918,6 +3969,14 @@ function parseDigits(x, str, e, i) {
   }
 
   return x;
+}
+
+
+// Return the number of digits, 0 to 7, that come before the first full word of a number with base 10
+// exponent `e`.
+function getFirstWordLength(e) {
+  const i = (e + 1) % LOG_BASE;
+  return e < 0 ? i + LOG_BASE : i;
 }
 
 
@@ -4144,7 +4203,7 @@ function roundTo(x, sd, rm, isTruncated) {
   // j: if > 0, the actual index of rd within w (if < 0, rd is a leading zero).
 
   // Get the length of the first word of the digits array xd.
-  for (digits = 1, k = xd[0]; k >= 10; k /= 10) digits++;
+  digits = countDigits(xd[0]);
   i = sd - digits;
 
   // Is the rounding digit in the first word of xd?
@@ -4171,10 +4230,10 @@ function roundTo(x, sd, rm, isTruncated) {
         return x;
       }
     } else {
-      w = k = xd[xdi];
+      w = xd[xdi];
 
       // Get the number of digits of w.
-      for (digits = 1; k >= 10; k /= 10) digits++;
+      digits = countDigits(w);
 
       // Get the index of rd within w.
       i %= LOG_BASE;
@@ -4197,13 +4256,11 @@ function roundTo(x, sd, rm, isTruncated) {
   // of the digit at (left-to-right) index j, e.g. if w is 908714 and j is 2, the expression
   // will give 714.
 
-  roundUp = rm < 4
-    ? (rd || isTruncated) && (rm == 0 || rm == (x.s < 0 ? 3 : 2))
-    : rd > 5 || rd == 5 && (rm == 4 || isTruncated || rm == 6 &&
+  roundUp = shouldRoundUp(rd, 5, !!isTruncated,
 
-      // Check whether the digit to the left of the rounding digit is odd.
-      ((i > 0 ? j > 0 ? w / mathpow(10, digits - j) : 0 : xd[xdi - 1]) % 10) & 1 ||
-        rm == (x.s < 0 ? 8 : 7));
+    // Check whether the digit to the left of the rounding digit is odd.
+    rm == 6 && !!((i > 0 ? j > 0 ? w / mathpow(10, digits - j) : 0 : xd[xdi - 1]) % 10 & 1),
+    rm, x.s < 0);
 
   if (sd < 1 || !xd[0]) {
     xd.length = 0;
@@ -4213,7 +4270,7 @@ function roundTo(x, sd, rm, isTruncated) {
       sd -= x.e + 1;
 
       // 1, 0.1, 0.01, 0.001, 0.0001 etc.
-      xd[0] = mathpow(10, (LOG_BASE - sd % LOG_BASE) % LOG_BASE);
+      xd[0] = getPowerOfTenWord(-sd);
       x.e = -sd || 0;
     } else {
 
@@ -4245,12 +4302,11 @@ function roundTo(x, sd, rm, isTruncated) {
       if (xdi == 0) {
 
         // i will be the length of xd[0] before k is added.
-        for (i = 1, j = xd[0]; j >= 10; j /= 10) i++;
-        j = xd[0] += k;
-        for (k = 1; j >= 10; j /= 10) k++;
+        i = countDigits(xd[0]);
+        xd[0] += k;
 
-        // if i != k the length has increased.
-        if (i != k) {
+        // Has the length increased?
+        if (i != countDigits(xd[0])) {
           x.e++;
           if (xd[0] == BASE) xd[0] = 1;
         }
@@ -4269,6 +4325,17 @@ function roundTo(x, sd, rm, isTruncated) {
   for (i = xd.length; xd[--i] === 0;) xd.pop();
 
   return x;
+}
+
+
+// Return true if the magnitude of a value is to be rounded up. `rd` is its rounding digit, `half` is
+// half the base, `hasMore` is whether there are non-zero digits after the rounding digit, `isOddBefore`
+// is whether the digit before the rounding digit is odd, and `rm` is the rounding mode.
+function shouldRoundUp(rd, half, hasMore, isOddBefore, rm, isNeg) {
+  return rm < 4
+    ? (rd > 0 || hasMore) && (rm === 0 || rm === (isNeg ? 3 : 2))
+    : rd > half || rd === half && (rm === 4 || hasMore || rm === 6 && isOddBefore ||
+      rm === (isNeg ? 8 : 7));
 }
 
 
@@ -4364,8 +4431,8 @@ function subtractFrom(x, y, p, rm) {
   // x and y are finite, non-zero numbers with the same sign.
 
   // Calculate base 1e7 exponents.
-  e = mathfloor(y.e / LOG_BASE);
-  xe = mathfloor(x.e / LOG_BASE);
+  e = getWordExponent(y.e);
+  xe = getWordExponent(x.e);
 
   xd = xd.slice();
   k = xe - e;
@@ -4591,8 +4658,8 @@ function taylorSeries(n, x, y, p, isHyperbolic) {
 
 // Exponent e must be positive and non-zero.
 function tinyPow(b, e) {
-  var n = b;
-  while (--e) n *= b;
+  let n = b;
+  for (let i = 1; i < e; i++) n *= b;
   return n;
 }
 
@@ -4685,9 +4752,16 @@ function toLessThanHalfPi(x, p) {
   // sd - e >= p + d, as otherwise the loop would not have ended.
   sd = p + d;
 
-  return [roundTo(r, sd, 1), sd, isOver
+  return [roundTo(r, sd, 1), sd, getQuadrant(isOver, isOddT, isNeg)];
+}
+
+
+// Return the quadrant, 1 to 4, of an angle. Its absolute value is a multiple of pi, odd if `isOddT`, plus
+// a remainder in the range 0 to pi, which is more than half pi if `isOver`.
+function getQuadrant(isOver, isOddT, isNeg) {
+  return isOver
     ? isOddT ? (isNeg ? 1 : 4) : (isNeg ? 3 : 2)
-    : isOddT ? (isNeg ? 2 : 3) : (isNeg ? 4 : 1)];
+    : isOddT ? (isNeg ? 2 : 3) : (isNeg ? 4 : 1);
 }
 
 
@@ -4776,14 +4850,9 @@ function toStringBinary(x, baseOut, sd, rm) {
       }
 
       // The rounding digit, i.e. the digit after the digit that may be rounded up.
-      i = xd[sd];
-      k = base / 2;
-      roundUp = roundUp || xd[sd + 1] !== void 0;
-
-      roundUp = rm < 4
-        ? (i !== void 0 || roundUp) && (rm === 0 || rm === (x.s < 0 ? 3 : 2))
-        : i > k || i === k && (rm === 4 || roundUp || rm === 6 && xd[sd - 1] & 1 ||
-          rm === (x.s < 0 ? 8 : 7));
+      i = xd[sd] || 0;
+      roundUp = !!roundUp || xd[sd + 1] !== void 0;
+      roundUp = shouldRoundUp(i, base / 2, roundUp, !!(xd[sd - 1] & 1), rm, x.s < 0);
 
       xd.length = sd;
 
@@ -5234,7 +5303,7 @@ function config(obj) {
     k = ks[i];
     if (useDefaults) cfg[k] = DEFAULTS[k];
     if ((v = obj[k]) !== void 0) {
-      if (mathfloor(v) === v && v >= ks[i + 1] && v <= ks[i + 2]) cfg[k] = v;
+      if (isIntegerWithin(v, ks[i + 1], ks[i + 2])) cfg[k] = v;
       else throw Error(invalidArgument + k + ': ' + v);
     }
   }
@@ -5608,7 +5677,7 @@ function hypot() {
 
   // Divide the values by a power of 10, as the exponents of their squares may be too large to be exact.
   // It is a multiple of LOG_BASE so that their digits arrays are unchanged.
-  e = mathfloor(values[0].e / LOG_BASE) * LOG_BASE;
+  e = getWordExponent(values[0].e) * LOG_BASE;
 
   for (i = 0, len = values.length; i < len;) {
     n = values[i++];
@@ -5804,7 +5873,7 @@ function random(sd) {
     for (; i < k;) {
 
       // 0 <= n < 2147483648
-      n = d[i] + (d[i + 1] << 8) + (d[i + 2] << 16) + ((d[i + 3] & 0x7f) << 24);
+      n = readUint31(d, i);
 
       // Probability n >= 2.14e9, is 7483648 / 2147483648 = 0.0035 (1 in 286).
       if (n >= 2.14e9) {
@@ -5827,10 +5896,7 @@ function random(sd) {
   sd %= LOG_BASE;
 
   // Convert trailing digits to zeros according to sd.
-  if (k && sd) {
-    n = mathpow(10, LOG_BASE - sd);
-    rd[i] = (k / n | 0) * n;
-  }
+  if (k && sd) rd[i] = keepLeadingDigits(k, sd);
 
   // Remove trailing words which are zero.
   for (; rd[i] === 0; i--) rd.pop();
@@ -5846,7 +5912,7 @@ function random(sd) {
     for (; rd[0] === 0; e -= LOG_BASE) rd.shift();
 
     // Count the digits of the first word of rd to determine leading zeros.
-    for (k = 1, n = rd[0]; n >= 10; n /= 10) k++;
+    k = countDigits(rd[0]);
 
     // Adjust the exponent for leading zeros of the first word of rd.
     if (k < LOG_BASE) e -= LOG_BASE - k;
@@ -5857,6 +5923,18 @@ function random(sd) {
 
   // Apply minE, which a value with leading zeros may be below.
   return finalise(r);
+}
+
+
+// Return the 31-bit integer in the four bytes that start at index `i`, the first of which is the lowest.
+function readUint31(d, i) {
+  return d[i] + (d[i + 1] << 8) + (d[i + 2] << 16) + ((d[i + 3] & 0x7f) << 24);
+}
+
+
+// Return the word `w` with all but the first `n` of its 7 digits, 1 to 6, replaced by zeros.
+function keepLeadingDigits(w, n) {
+  return w - w % POWERS_OF_10[LOG_BASE - n];
 }
 
 
@@ -5899,6 +5977,12 @@ function round(x) {
  */
 function sign(x) {
   x = new this(x);
+  return getSign(x);
+}
+
+
+// Return the sign of the Decimal `x` as `sign` does.
+function getSign(x) {
   return x.d ? (x.d[0] ? x.s : 0 * x.s) : x.s || NaN;
 }
 
@@ -5953,16 +6037,16 @@ function sub(x, y) {
 
 
 function compareSparseSum(a, ai, b, bi) {
-  var ap, bp;
+  let i = ai, j = bi;
 
-  for (; ai >= 0 || bi >= 0; ai--, bi--) {
-    ap = ai >= 0 ? a[ai][0] : -Infinity;
-    bp = bi >= 0 ? b[bi][0] : -Infinity;
-    if (ap !== bp) return ap > bp ? 1 : -1;
-    if (a[ai][1] !== b[bi][1]) return a[ai][1] > b[bi][1] ? 1 : -1;
+  while (i >= 0 && j >= 0) {
+    if (a[i].pos !== b[j].pos) return a[i].pos > b[j].pos ? 1 : -1;
+    if (a[i].val !== b[j].val) return a[i].val > b[j].val ? 1 : -1;
+    i--;
+    j--;
   }
 
-  return 0;
+  return i >= 0 ? 1 : j >= 0 ? -1 : 0;
 }
 
 
@@ -5977,21 +6061,21 @@ function normaliseSparseSum(entries) {
   if (!len) return out;
 
   entries.sort(function (a, b) {
-    return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+    return a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : 0;
   });
 
   while (i < len || carry) {
-    if (carry && (i >= len || entries[i][0] > carryPos)) {
+    if (carry && (i >= len || entries[i].pos > carryPos)) {
       pos = carryPos;
       val = carry;
     } else {
-      pos = entries[i][0];
+      pos = entries[i].pos;
       val = carry && pos === carryPos ? carry : 0;
     }
 
     carry = 0;
-    while (i < len && entries[i][0] === pos) {
-      val += entries[i++][1];
+    while (i < len && entries[i].pos === pos) {
+      val += entries[i++].val;
       if (val >= 1e15) {
         carry += mathfloor(val / BASE);
         val %= BASE;
@@ -6000,7 +6084,7 @@ function normaliseSparseSum(entries) {
 
     carry += mathfloor(val / BASE);
     val %= BASE;
-    if (val) out.push([pos, val]);
+    if (val) out.push({ pos: pos, val: val });
     carryPos = pos + 1;
   }
 
@@ -6033,10 +6117,10 @@ function addAll(args, p, rm) {
         if (v.s < 0) hasNegZero = 1;
         else hasPosZero = 1;
       } else {
-        baseExp = mathfloor(v.e / LOG_BASE);
+        baseExp = getWordExponent(v.e);
         target = v.s > 0 ? posEntries : negEntries;
         for (j = 0; j < vd.length; j++) {
-          if (vd[j]) target.push([baseExp - j, vd[j]]);
+          if (vd[j]) target.push({ pos: baseExp - j, val: vd[j] });
         }
       }
     }
@@ -6055,14 +6139,14 @@ function addAll(args, p, rm) {
   yi = neg.length - 1;
 
   for (; xi >= 0 || yi >= 0; xi--, yi--) {
-    xp = xi >= 0 ? pos[xi][0] : -Infinity;
-    yp = yi >= 0 ? neg[yi][0] : -Infinity;
+    xp = xi >= 0 ? pos[xi].pos : -Infinity;
+    yp = yi >= 0 ? neg[yi].pos : -Infinity;
     if (xp !== yp) {
       sign = xp > yp ? 1 : -1;
       break;
     }
-    if (pos[xi][1] !== neg[yi][1]) {
-      sign = pos[xi][1] > neg[yi][1] ? 1 : -1;
+    if (pos[xi].val !== neg[yi].val) {
+      sign = pos[xi].val > neg[yi].val ? 1 : -1;
       break;
     }
   }
@@ -6080,10 +6164,10 @@ function addAll(args, p, rm) {
     y = neg;
   }
 
-  topPos = x[xi][0];
-  xv = x[xi][1];
-  hasY = yi >= 0 && y[yi][0] === topPos;
-  yv = hasY ? y[yi][1] : 0;
+  topPos = x[xi].pos;
+  xv = x[xi].val;
+  hasY = yi >= 0 && y[yi].pos === topPos;
+  yv = hasY ? y[yi].val : 0;
   topBorrow = 0;
 
   if (xv - yv === 1 && compareSparseSum(
@@ -6094,8 +6178,8 @@ function addAll(args, p, rm) {
     if (hasY) yi--;
     topPos--;
     while (
-      !(xi >= 0 && x[xi][0] === topPos) &&
-      yi >= 0 && y[yi][0] === topPos && y[yi][1] === BASE - 1
+      !(xi >= 0 && x[xi].pos === topPos) &&
+      yi >= 0 && y[yi].pos === topPos && y[yi].val === BASE - 1
     ) {
       yi--;
       topPos--;
@@ -6107,15 +6191,15 @@ function addAll(args, p, rm) {
   }
 
   k = Math.ceil(p / LOG_BASE);
-  minPos = xi >= 0 ? x[0][0] : topPos;
-  if (yi >= 0 && y[0][0] < minPos) minPos = y[0][0];
+  minPos = xi >= 0 ? x[0].pos : topPos;
+  if (yi >= 0 && y[0].pos < minPos) minPos = y[0].pos;
   lowPos = topPos - k > minPos ? topPos - k : minPos;
   len = topPos - lowPos + 1;
   d = new Array(len);
 
   for (i = topPos, j = 0; j < len; i--, j++) {
-    xv = xi >= 0 && x[xi][0] === i ? x[xi--][1] : 0;
-    yv = yi >= 0 && y[yi][0] === i ? y[yi--][1] : 0;
+    xv = xi >= 0 && x[xi].pos === i ? x[xi--].val : 0;
+    yv = yi >= 0 && y[yi].pos === i ? y[yi--].val : 0;
     d[j] = xv - yv;
   }
 
