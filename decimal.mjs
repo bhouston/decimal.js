@@ -4207,7 +4207,7 @@ function naturalLogarithm(x, p) {
 // Return `y` set to the exact value of `x` times `y`, which are finite.
 // `y`, a new Decimal or Dec, is overwritten, but the digits array it had is not, nor is `x`.
 function multiplyBy(x, y) {
-  var carry, e, q, r, ri, rL, t, xdL, xi, ydL, yi,
+  var e, r, rL,
     xd = x.d,
     yd = y.d;
 
@@ -4221,58 +4221,57 @@ function multiplyBy(x, y) {
   }
 
   e = getWordExponent(x.e) + getWordExponent(y.e);
-  xdL = xd.length;
-  ydL = yd.length;
 
-  // Ensure xd points to the longer array.
-  if (xdL < ydL) {
-    r = xd;
-    xd = yd;
-    yd = r;
-    rL = xdL;
-    xdL = ydL;
-    ydL = rL;
-  }
-
-  // Initialise the result array with zeros.
-  r = [];
-  rL = xdL + ydL;
-  for (ri = rL; ri--;) r.push(0);
-
-  // Multiply!
-  // Sum the products that contribute to each word of the result, so there is only one division per
-  // word. Each product is below 1e14, so t remains below 9e15, i.e. below 2^53, and so is exact.
-  carry = 0;
-  for (ri = rL; --ri;) {
-    t = carry;
-    carry = 0;
-    yi = ri > xdL ? ri - xdL : 0;
-    xi = ri - yi - 1;
-    for (; yi < ydL && xi >= 0;) {
-      t += yd[yi++] * xd[xi--];
-      if (t > 8.9e15) {
-        t -= 8e15;
-        carry += 8e8;
-      }
-    }
-
-    q = t / BASE | 0;
-    r[ri] = t - q * BASE | 0;
-    carry += q;
-  }
-
-  r[0] = carry;
+  // The first argument is the longer array.
+  r = xd.length < yd.length ? multiplyWords(yd, xd) : multiplyWords(xd, yd);
 
   // Remove trailing zeros.
-  for (; !r[--rL];) r.pop();
+  for (rL = r.length; !r[--rL];) r.pop();
 
-  if (carry) ++e;
+  if (r[0]) ++e;
   else r.shift();
 
   y.d = r;
   y.e = getBase10Exponent(r, e);
 
   return y;
+}
+
+
+/**
+ * Return the array of words of `xd` times `yd`, the shorter array, for use by `multiplyBy`. The first word
+ * is the carry out of the word before it, so it may be zero.
+ */
+function multiplyWords(xd, yd) {
+  const xdL = xd.length, ydL = yd.length, words = [];
+  let carry = 0;
+
+  // Sum the products that contribute to each word of the result, so there is only one division per
+  // word. Each product is below 1e14, so t remains below 9e15, i.e. below 2^53, and so is exact.
+
+  for (let ri = xdL + ydL - 1; ri > 0; ri--) {
+    const first = ri > xdL ? ri - xdL : 0;
+    const last = ri <= ydL ? ri : ydL;
+    let t = carry;
+    carry = 0;
+    for (let yi = first; yi < last; yi++) {
+      t += yd[yi] * xd[ri - 1 - yi];
+      if (t > 8.9e15) {
+        t -= 8e15;
+        carry += 8e8;
+      }
+    }
+
+    const q = Math.floor(t / 10000000);
+    words.push(t - q * 10000000);
+    carry += q;
+  }
+
+  /** @type {int[]} */
+  const r = [];
+  r.push(carry);
+  for (let i = words.length - 1; i >= 0; i--) r.push(words[i]);
+  return r;
 }
 
 
@@ -4969,7 +4968,7 @@ function subtractFrom(x, y, p, rm) {
  * the error is less than 10^-(sd + 4).
  */
 function sumArctangents(sd, terms, isHyperbolic) {
-  var carry, i, k, n, q, r, s, sign, start, t,
+  var i, k, n, q, r, s, sign, start, t,
     j = 0,
     digits = [],
     len = Math.ceil(sd / LOG_BASE) + 3;
@@ -5013,13 +5012,31 @@ function sumArctangents(sd, terms, isHyperbolic) {
   }
 
   // The words of digits may now be negative or more than 1e7, so carry.
-  for (i = len; --i;) {
-    carry = mathfloor(digits[i] / BASE);
-    digits[i] -= carry * BASE;
-    digits[i - 1] += carry;
+  return carryWords(digits);
+}
+
+
+/**
+ * Return the array of words `digits`, which may be negative or more than 1e7, with a carry from each word to
+ * the word before it, so that only the first may still be outside the range 0 to 1e7 - 1.
+ */
+function carryWords(digits) {
+  const words = [];
+  let carry = 0;
+
+  for (let i = digits.length - 1; i > 0; i--) {
+    const w = digits[i] + carry;
+    carry = Math.floor(w / 10000000);
+    words.push(w - carry * 10000000);
   }
 
-  return digits;
+  /** @type {int[]} */
+  const res = [];
+  res.push(digits[0] + carry);
+
+  for (let i = words.length - 1; i >= 0; i--) res.push(words[i]);
+
+  return res;
 }
 
 
@@ -5319,7 +5336,7 @@ function toStringBinary(x, baseOut, sd, rm) {
       for (len = xd.length; !xd[len - 1]; --len);
 
       // E.g. [4, 11, 15] becomes 4bf.
-      for (i = 0, str = ''; i < len; i++) str += NUMERALS.charAt(xd[i]);
+      str = toNumerals(xd.slice(0, len), NUMERALS);
 
       // Add binary exponent suffix?
       if (isExp) {
@@ -5331,19 +5348,15 @@ function toStringBinary(x, baseOut, sd, rm) {
             for (len = xd.length; !xd[len - 1]; --len);
 
             // xd[0] will always be be 1
-            for (i = 1, str = '1.'; i < len; i++) str += NUMERALS.charAt(xd[i]);
+            str = '1.' + toNumerals(xd.slice(1, len), NUMERALS);
           } else {
             str = str.charAt(0) + '.' + str.slice(1);
           }
         }
 
         str =  str + (e < 0 ? 'p' : 'p+') + e;
-      } else if (e < 0) {
-        for (; ++e;) str = '0' + str;
-        str = '0.' + str;
       } else {
-        if (++e > len) for (e -= len; e-- ;) str += '0';
-        else if (e < len) str = str.slice(0, e) + '.' + str.slice(e);
+        str = placePoint(str, e);
       }
     }
 
@@ -5351,6 +5364,27 @@ function toStringBinary(x, baseOut, sd, rm) {
   }
 
   return x.s < 0 ? '-' + str : str;
+}
+
+
+/**
+ * Return the string of the numerals of `digits`, e.g. '4bf' for [4, 11, 15].
+ */
+function toNumerals(digits, numerals) {
+  let str = '';
+  for (let i = 0; i < digits.length; i++) str += numerals.charAt(digits[i]);
+  return str;
+}
+
+
+/**
+ * Return the string of digits `str`, the first of which has the exponent `e`, in fixed-point notation.
+ */
+function placePoint(str, e) {
+  const len = str.length;
+  if (e < 0) return '0.' + getZeroString(-e - 1) + str;
+  if (e + 1 < len) return str.slice(0, e + 1) + '.' + str.slice(e + 1);
+  return str + getZeroString(e + 1 - len);
 }
 
 
