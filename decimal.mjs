@@ -4241,6 +4241,15 @@ function multiplyBy(x, y) {
 /**
  * Return the array of words of `xd` times `yd`, the shorter array, for use by `multiplyBy`. The first word
  * is the carry out of the word before it, so it may be zero.
+ *
+ * @param {readonly int[]} xd
+ * @param {readonly int[]} yd
+ * @returns {readonly int[]}
+ * @requires 0 < yd.length && yd.length <= xd.length && xd.length <= 1000000000 && yd.length <= 1000000
+ * @requires xd.every((w) => 0 <= w && w < 10000000) && yd.every((w) => 0 <= w && w < 10000000)
+ * @ensures length: result.length === xd.length + yd.length
+ * @ensures units: result[result.length - 1] === (xd[xd.length - 1] * yd[yd.length - 1]) % 10000000
+ * @ensures digits: result.every((w, i) => 0 <= w && (i === 0 || w < 10000000))
  */
 function multiplyWords(xd, yd) {
   const xdL = xd.length, ydL = yd.length, words = [];
@@ -4249,11 +4258,25 @@ function multiplyWords(xd, yd) {
   // Sum the products that contribute to each word of the result, so there is only one division per
   // word. Each product is below 1e14, so t remains below 9e15, i.e. below 2^53, and so is exact.
 
+  /**
+   * @invariant 0 <= ri && ri < xdL + ydL && words.length === xdL + ydL - 1 - ri
+   * @invariant 0 <= carry && carry <= 900000000000000
+   * @invariant ri === xdL + ydL - 1 ? carry === 0 : words[0] === (xd[xdL - 1] * yd[ydL - 1]) % 10000000
+   * @invariant words.every((w) => 0 <= w && w < 10000000)
+   * @decreases ri
+   */
   for (let ri = xdL + ydL - 1; ri > 0; ri--) {
     const first = ri > xdL ? ri - xdL : 0;
     const last = ri <= ydL ? ri : ydL;
     let t = carry;
     carry = 0;
+    /**
+     * @invariant first <= yi && yi <= last
+     * @invariant 0 <= t && t <= 8900000000000000
+     * @invariant 0 <= carry && carry <= 800000000 * (yi - first)
+     * @invariant ri < xdL + ydL - 1 || t === (yi > first ? yd[ydL - 1] * xd[xdL - 1] : 0)
+     * @decreases last - yi
+     */
     for (let yi = first; yi < last; yi++) {
       t += yd[yi] * xd[ri - 1 - yi];
       if (t > 8.9e15) {
@@ -4270,6 +4293,12 @@ function multiplyWords(xd, yd) {
   /** @type {int[]} */
   const r = [];
   r.push(carry);
+  /**
+   * @invariant -1 <= i && i < words.length && r.length === words.length - i
+   * @invariant r.every((w, j) => 0 <= w && (j === 0 || w < 10000000))
+   * @invariant i >= 0 || r[r.length - 1] === words[0]
+   * @decreases i + 1
+   */
   for (let i = words.length - 1; i >= 0; i--) r.push(words[i]);
   return r;
 }
@@ -5019,11 +5048,25 @@ function sumArctangents(sd, terms, isHyperbolic) {
 /**
  * Return the array of words `digits`, which may be negative or more than 1e7, with a carry from each word to
  * the word before it, so that only the first may still be outside the range 0 to 1e7 - 1.
+ *
+ * @param {readonly int[]} digits
+ * @returns {readonly int[]}
+ * @requires digits.length > 0 && digits.every((w) => -1000000000000000 <= w && w <= 1000000000000000)
+ * @ensures length: result.length === digits.length
+ * @ensures words: result.every((w, i) => i === 0 || 0 <= w && w < 10000000)
+ * @ensures single: implies(digits.length === 1, result[0] === digits[0])
  */
 function carryWords(digits) {
   const words = [];
   let carry = 0;
 
+  /**
+   * @invariant 0 <= i && i < digits.length && words.length === digits.length - 1 - i
+   * @invariant -200000000 <= carry && carry <= 200000000
+   * @invariant i < digits.length - 1 || carry === 0
+   * @invariant words.every((w) => 0 <= w && w < 10000000)
+   * @decreases i
+   */
   for (let i = digits.length - 1; i > 0; i--) {
     const w = digits[i] + carry;
     carry = Math.floor(w / 10000000);
@@ -5034,6 +5077,12 @@ function carryWords(digits) {
   const res = [];
   res.push(digits[0] + carry);
 
+  /**
+   * @invariant -1 <= i && i < words.length && res.length === words.length - i
+   * @invariant res.every((w, j) => j === 0 || 0 <= w && w < 10000000)
+   * @invariant i < words.length - 1 || res[0] === digits[0] + carry
+   * @decreases i + 1
+   */
   for (let i = words.length - 1; i >= 0; i--) res.push(words[i]);
 
   return res;
@@ -5369,9 +5418,21 @@ function toStringBinary(x, baseOut, sd, rm) {
 
 /**
  * Return the string of the numerals of `digits`, e.g. '4bf' for [4, 11, 15].
+ *
+ * @param {readonly int[]} digits
+ * @param {string} numerals
+ * @returns {string}
+ * @requires digits.every((w) => 0 <= w && w < numerals.length)
+ * @ensures length: result.length === digits.length
+ * @ensures single: implies(digits.length === 1, result === numerals.charAt(digits[0]))
  */
 function toNumerals(digits, numerals) {
   let str = '';
+  /**
+   * @invariant 0 <= i && i <= digits.length && str.length === i
+   * @invariant i !== 1 || str === numerals.charAt(digits[0])
+   * @decreases digits.length - i
+   */
   for (let i = 0; i < digits.length; i++) str += numerals.charAt(digits[i]);
   return str;
 }
@@ -5379,6 +5440,14 @@ function toNumerals(digits, numerals) {
 
 /**
  * Return the string of digits `str`, the first of which has the exponent `e`, in fixed-point notation.
+ *
+ * @param {string} str
+ * @param {int} e
+ * @returns {string}
+ * @requires str.length > 0 && -9000000000000000 <= e && e <= 9000000000000000
+ * @ensures integer: implies(e >= str.length - 1, result.startsWith(str) && result.length === e + 1)
+ * @ensures point: implies(0 <= e && e < str.length - 1, result === str.slice(0, e + 1) + '.' + str.slice(e + 1))
+ * @ensures fraction: implies(e < 0, result.startsWith('0.') && result.endsWith(str) && result.length === str.length + 1 - e)
  */
 function placePoint(str, e) {
   const len = str.length;
