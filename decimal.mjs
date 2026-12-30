@@ -2526,6 +2526,14 @@ function artanh(x, p) {
 }
 
 
+/**
+ * @param {readonly int[]} d
+ * @returns {string}
+ * @requires d.length > 0 && d.every((w) => 0 <= w && w < 10000000)
+ * @requires d.length === 1 || d[d.length - 1] !== 0
+ * @ensures some: result.length >= 1
+ * @ensures zero: implies(d.length === 1 && d[0] === 0, result === '0')
+ */
 function digitsToString(d) {
   const last = d.length - 1;
   let str = '';
@@ -2543,12 +2551,27 @@ function digitsToString(d) {
   }
 
   // Remove trailing zeros of last w.
+  /**
+   * @invariant w > 0
+   * @decreases w
+   */
   while (w % 10 === 0) w = Math.floor(w / 10);
 
   return str + w;
 }
 
 
+/**
+ * Throw if `i` is not an integer in the range `min` to `max` inclusive.
+ *
+ * @param {number} i
+ * @param {number} min
+ * @param {number} max
+ * @returns {void}
+ * @ensures integer: Number.isInteger(i)
+ * @ensures low: !(i < min)
+ * @ensures high: !(i > max)
+ */
 function checkInt32(i, min, max) {
   if (i !== ~~i || i < min || i > max) {
     throw new Error('[DecimalError] Invalid argument: ' + i);
@@ -2619,7 +2642,7 @@ function getFormat(base, obj) {
 }
 
 
-/*
+/**
  * Return true if the five rounding digits of `d`, the first of which is at index `i`, show that the
  * result may be at or near a rounding boundary, so it needs to be calculated to a higher precision.
  *
@@ -2627,6 +2650,16 @@ function getFormat(base, obj) {
  *
  * In a check after the first, the first rounding digit is no longer in the window, so whatever the
  * rounding mode only runs of nines or zeros matter: pass `rm` as 1.
+ *
+ * @param {readonly int[]} d
+ * @param {int} i
+ * @param {int} rm
+ * @returns {boolean}
+ * @requires 0 < d.length && d.length <= 1000000000 && d.every((w) => 0 <= w && w < 10000000) && d[0] > 0
+ * @requires 1 <= i && i <= 2000000000
+ * @ensures noMoreDigits: implies(i >= d.length * 7, result)
+ * @ensures firstWord: implies(d[0] >= 1000000 && i === 2, result === (d[0] % 100000 === 0 || d[0] % 100000 === 50000 || d[0] % 100000 === (rm < 4 ? 99999 : 49999)))
+ * @ensures secondWord: implies(d[0] < 10 && i === 1 && d.length > 1, result === (Math.floor(d[1] / 100) === 0 || Math.floor(d[1] / 100) === 50000 || Math.floor(d[1] / 100) === (rm < 4 ? 99999 : 49999)))
  */
 function checkRoundingDigits(d, i, rm) {
 
@@ -2643,8 +2676,25 @@ function checkRoundingDigits(d, i, rm) {
 }
 
 
-// Return the five digits that start at index `i`, 0 to 6, of the word `w0`, followed by the word `w1`.
-// E.g. if the words are 3487563 and 1200000, and i is 4, the digits are 56312.
+/**
+ * Return the five digits that start at index `i`, 0 to 6, of the word `w0`, followed by the word `w1`.
+ * E.g. if the words are 3487563 and 1200000, and i is 4, the digits are 56312.
+ *
+ * @param {int} w0
+ * @param {int} w1
+ * @param {int} i
+ * @returns {int}
+ * @requires 0 <= w0 && w0 < 10000000 && 0 <= w1 && w1 < 10000000 && 0 <= i && i <= 6
+ * @ensures range: 0 <= result && result < 100000
+ * @ensures from0: implies(i === 0, result === Math.floor((w0 * 10000000 + w1) / 1000000000) % 100000)
+ * @ensures from1: implies(i === 1, result === Math.floor((w0 * 10000000 + w1) / 100000000) % 100000)
+ * @ensures from2: implies(i === 2, result === Math.floor((w0 * 10000000 + w1) / 10000000) % 100000)
+ * @ensures from3: implies(i === 3, result === Math.floor((w0 * 10000000 + w1) / 1000000) % 100000)
+ * @ensures from4: implies(i === 4, result === Math.floor((w0 * 10000000 + w1) / 100000) % 100000)
+ * @ensures from5: implies(i === 5, result === Math.floor((w0 * 10000000 + w1) / 10000) % 100000)
+ * @ensures from6: implies(i === 6, result === Math.floor((w0 * 10000000 + w1) / 1000) % 100000)
+ * @ensures zeros: implies(w0 === 0 && w1 === 0, result === 0)
+ */
 function getFiveDigits(w0, w1, i) {
   const rd = w0 % POWERS_OF_10[LOG_BASE - i];
 
@@ -2654,7 +2704,27 @@ function getFiveDigits(w0, w1, i) {
 }
 
 
-// Return the same as `x.cmp(y)`, where `y` is a Decimal or a Dec.
+/**
+ * Return the same as `x.cmp(y)`, where `y` is a Decimal or a Dec.
+ *
+ * @param {{s: number, e: number, d: readonly int[] | null}} x
+ * @param {{s: number, e: number, d: readonly int[] | null}} y
+ * @returns {number}
+ * @requires x.s === 1 || x.s === -1 || Number.isNaN(x.s) && x.d === null
+ * @requires y.s === 1 || y.s === -1 || Number.isNaN(y.s) && y.d === null
+ * @requires x.d === null || x.d.length > 0 && Number.isInteger(x.e)
+ * @requires y.d === null || y.d.length > 0 && Number.isInteger(y.e)
+ * @ensures nan: Number.isNaN(result) === (Number.isNaN(x.s) || Number.isNaN(y.s))
+ * @ensures range: Number.isNaN(result) || result === 1 || result === 0 || result === -1
+ * @ensures infinite: implies(x.d === null && y.d === null && !Number.isNaN(x.s) && !Number.isNaN(y.s), result === (x.s === y.s ? 0 : x.s))
+ * @ensures yInfinite: implies(x.d !== null && y.d === null && !Number.isNaN(y.s), result === -y.s)
+ * @ensures xInfinite: implies(x.d === null && y.d !== null && !Number.isNaN(x.s), result === x.s)
+ * @ensures zeros: implies(x.d !== null && y.d !== null && x.d[0] === 0 && y.d[0] === 0, result === 0)
+ * @ensures signs: implies(x.d !== null && y.d !== null && x.d[0] !== 0 && y.d[0] !== 0 && x.s !== y.s, result === x.s)
+ * @ensures exponents: implies(x.d !== null && y.d !== null && x.d[0] !== 0 && y.d[0] !== 0 && x.s === y.s && x.e !== y.e, result === (x.e > y.e ? x.s : -x.s))
+ * @ensures firstWords: implies(x.d !== null && y.d !== null && x.d[0] !== 0 && y.d[0] !== 0 && x.s === y.s && x.e === y.e && x.d[0] !== y.d[0], result === (x.d[0] > y.d[0] ? x.s : -x.s))
+ * @ensures same: implies(result === 0 && x.d !== null && y.d !== null && x.d[0] !== 0, x.s === y.s && x.e === y.e && x.d.length === y.d.length && x.d[0] === y.d[0])
+ */
 function compareTo(x, y) {
   const xd = x.d,
     yd = y.d,
@@ -2680,6 +2750,10 @@ function compareTo(x, y) {
   const len = xdL < ydL ? xdL : ydL;
 
   // Compare digit by digit.
+  /**
+   * @invariant 0 <= i && i <= len && (i === 0 || xd[0] === yd[0])
+   * @decreases len - i
+   */
   for (let i = 0; i < len; ++i) {
     if (xd[i] !== yd[i]) return xd[i] > yd[i] !== xs < 0 ? 1 : -1;
   }
@@ -2689,22 +2763,50 @@ function compareTo(x, y) {
 }
 
 
-// Convert string of `baseIn` to an array of numbers of `baseOut`.
-// Eg. convertBase('255', 10, 16) returns [15, 15].
-// Eg. convertBase('ff', 16, 10) returns [2, 5, 5].
+/**
+ * Convert string of `baseIn` to an array of numbers of `baseOut`.
+ * Eg. convertBase('255', 10, 16) returns [15, 15].
+ * Eg. convertBase('ff', 16, 10) returns [2, 5, 5].
+ *
+ * @param {string} str
+ * @param {int} baseIn
+ * @param {int} baseOut
+ * @returns {readonly int[]}
+ * @requires 2 <= baseIn && baseIn <= 16 && 2 <= baseOut && baseOut <= 10000000
+ * @requires str.length < 536870912
+ * @ensures some: result.length > 0
+ * @ensures digits: result.every((w) => w < baseOut)
+ */
 function convertBase(str, baseIn, baseOut) {
   const arr = [0];
 
+  /**
+   * @invariant 0 <= i && i <= str.length && 0 < arr.length && arr.length <= 5 * i + 1
+   * @invariant arr.every((w) => -baseOut < w && w < baseOut)
+   * @decreases str.length - i
+   */
   for (let i = 0; i < str.length; i++) {
     let carry = '0123456789abcdef'.indexOf(str.charAt(i));
 
     // Multiply by baseIn and add the digit.
+    /**
+     * @invariant 0 <= j && j <= arr.length && 0 < arr.length && arr.length <= 5 * i + 1
+     * @invariant arr.every((w) => -baseOut < w && w < baseOut)
+     * @invariant -16 <= carry && carry <= 16
+     * @decreases arr.length - j
+     */
     for (let j = 0; j < arr.length; j++) {
       const w = arr[j] * baseIn + carry;
       carry = Math.trunc(w / baseOut);
       arr[j] = w % baseOut;
     }
 
+    /**
+     * @invariant 0 < arr.length && arr.length <= 5 * i + (carry > 8 ? 1 : carry > 4 ? 2 : carry > 2 ? 3 : carry > 1 ? 4 : carry > 0 ? 5 : 6)
+     * @invariant arr.every((w) => -baseOut < w && w < baseOut)
+     * @invariant -16 <= carry && carry <= 16
+     * @decreases carry + 16
+     */
     while (carry > 0) {
       arr.push(carry % baseOut);
       carry = Math.floor(carry / baseOut);
@@ -2712,6 +2814,11 @@ function convertBase(str, baseIn, baseOut) {
   }
 
   const res = [];
+  /**
+   * @invariant -1 <= i && i < arr.length && res.length === arr.length - 1 - i
+   * @invariant res.every((w) => w < baseOut)
+   * @decreases i + 1
+   */
   for (let i = arr.length - 1; i >= 0; i--) res.push(arr[i]);
 
   return res;
@@ -3060,12 +3167,28 @@ var divide = (function () {
 })();
 
 
-// Return the array of words `x` times `k`, for use by `divide`. Assumes non-zero x and k, and hence
-// non-zero result.
+/**
+ * Return the array of words `x` times `k`, for use by `divide`. Assumes non-zero x and k, and hence
+ * non-zero result.
+ *
+ * @param {readonly int[]} x
+ * @param {int} k
+ * @param {int} base
+ * @returns {readonly int[]}
+ * @requires 2 <= base && base <= 10000000 && 1 <= k && k < base
+ * @requires x.length < 1000000000 && x.every((w) => 0 <= w && w < base)
+ * @ensures digits: result.every((w) => 0 <= w && w < base)
+ * @ensures length: result.length === x.length || result.length === x.length + 1
+ */
 function multiplyInteger(x, k, base) {
   const words = [];
   let carry = 0;
 
+  /**
+   * @invariant -1 <= i && i < x.length && words.length === x.length - 1 - i && 0 <= carry && carry < k
+   * @invariant words.every((w) => 0 <= w && w < base)
+   * @decreases i + 1
+   */
   for (let i = x.length - 1; i >= 0; i--) {
     const temp = x[i] * k + carry;
     words.push(temp % base);
@@ -3075,16 +3198,37 @@ function multiplyInteger(x, k, base) {
   if (carry > 0) words.push(carry);
 
   const res = [];
+  /**
+   * @invariant -1 <= i && i < words.length && res.length === words.length - 1 - i
+   * @invariant res.every((w) => 0 <= w && w < base)
+   * @decreases i + 1
+   */
   for (let i = words.length - 1; i >= 0; i--) res.push(words[i]);
 
   return res;
 }
 
 
-// Compare the first `aL` words of `a` with the first `bL` words of `b`, for use by `divide`.
+/**
+ * Compare the first `aL` words of `a` with the first `bL` words of `b`, for use by `divide`.
+ *
+ * @param {readonly int[]} a
+ * @param {readonly int[]} b
+ * @param {int} aL
+ * @param {int} bL
+ * @returns {-1 | 0 | 1}
+ * @requires 0 <= aL && aL <= a.length && 0 <= bL && bL <= b.length
+ * @ensures lengths: implies(aL !== bL, result === (aL > bL ? 1 : -1))
+ * @ensures firstWords: implies(aL === bL && aL > 0 && a[0] !== b[0], result === (a[0] > b[0] ? 1 : -1))
+ * @ensures same: implies(result === 0, aL === bL && a.every((w, j) => j >= aL || w === b[j]))
+ */
 function compare(a, b, aL, bL) {
   if (aL != bL) return aL > bL ? 1 : -1;
 
+  /**
+   * @invariant 0 <= i && i <= aL && a.every((w, j) => j >= i || w === b[j])
+   * @decreases aL - i
+   */
   for (let i = 0; i < aL; i++) {
     if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
   }
@@ -3093,12 +3237,34 @@ function compare(a, b, aL, bL) {
 }
 
 
-// Return the first `aL` words of `a` minus those of `b`, without leading zeros, for use by `divide`.
+/**
+ * Return the first `aL` words of `a` minus those of `b`, without leading zeros, for use by `divide`.
+ *
+ * @param {readonly int[]} a
+ * @param {readonly int[]} b
+ * @param {int} aL
+ * @param {int} base
+ * @returns {readonly int[]}
+ * @requires 2 <= base && base <= 10000000
+ * @requires 0 < aL && aL <= a.length && aL <= b.length && a.length < 1000000000
+ * @requires a.every((w) => 0 <= w && w < base) && b.every((w) => 0 <= w && w < base)
+ * @ensures digits: result.every((w) => 0 <= w && w < base)
+ * @ensures length: 1 <= result.length && result.length <= aL
+ * @ensures leading: result.length === 1 || result[0] !== 0
+ * @ensures single: implies(aL === 1 && a[0] >= b[0], result[0] === a[0] - b[0])
+ */
 function subtract(a, b, aL, base) {
   const words = [];
   let borrow = 0;
 
   // Subtract b from a.
+  /**
+   * @invariant -1 <= i && i < aL && words.length === aL - 1 - i && (borrow === 0 || borrow === 1)
+   * @invariant words.every((w) => 0 <= w && w < base)
+   * @invariant i < aL - 1 || borrow === 0
+   * @invariant aL !== 1 || words.length === 0 || a[0] < b[0] || words[0] === a[0] - b[0]
+   * @decreases i + 1
+   */
   for (let i = aL - 1; i >= 0; i--) {
     const w = a[i] - borrow;
     borrow = w < b[i] ? 1 : 0;
@@ -3107,21 +3273,48 @@ function subtract(a, b, aL, base) {
 
   // Remove leading zeros.
   let k = aL - 1;
+  /**
+   * @invariant 0 <= k && k < aL
+   * @decreases k
+   */
   while (k > 0 && words[k] === 0) k--;
 
   const res = [];
+  /**
+   * @invariant -1 <= j && j <= k && res.length === k - j && res.every((w) => 0 <= w && w < base)
+   * @invariant j === k || res[0] === words[k]
+   * @decreases j + 1
+   */
   for (let j = k; j >= 0; j--) res.push(words[j]);
 
   return res;
 }
 
 
-// Return the sum of the arrays of words `xd` and `yd`, where `yd` is not longer than `xd` and they start
-// at the same exponent. If there is a carry out of the first word the result is one word longer.
+/**
+ * Return the sum of the arrays of words `xd` and `yd`, where `yd` is not longer than `xd` and they start
+ * at the same exponent. If there is a carry out of the first word the result is one word longer.
+ *
+ * @param {readonly int[]} xd
+ * @param {readonly int[]} yd
+ * @returns {readonly int[]}
+ * @requires 0 < yd.length && yd.length <= xd.length && xd.length < 1000000000
+ * @requires xd.every((w) => 0 <= w && w < 10000000) && yd.every((w) => 0 <= w && w < 10000000)
+ * @ensures digits: result.every((w) => 0 <= w && w < 10000000)
+ * @ensures length: result.length === xd.length || result.length === xd.length + 1 && result[0] === 1
+ * @ensures single: implies(xd.length === 1, result[result.length - 1] === (xd[0] + yd[0]) % 10000000)
+ */
 function addWords(xd, yd) {
   const words = [];
   let carry = 0;
 
+  /**
+   * @invariant -1 <= i && i < xd.length && words.length === xd.length - 1 - i && (carry === 0 || carry === 1)
+   * @invariant i < xd.length - 1 || carry === 0
+   * @invariant words.every((w) => 0 <= w && w < 10000000)
+   * @invariant xd.length !== 1 || i === 0 || words[0] === (xd[0] + yd[0]) % 10000000
+   * @decreases i + 1
+   */
   for (let i = xd.length - 1; i >= 0; i--) {
     const sum = xd[i] + (i < yd.length ? yd[i] : 0) + carry;
     carry = sum < BASE ? 0 : 1;
@@ -3131,6 +3324,12 @@ function addWords(xd, yd) {
   if (carry > 0) words.push(carry);
 
   const res = [];
+  /**
+   * @invariant -1 <= i && i < words.length && res.length === words.length - 1 - i && res.every((w) => 0 <= w && w < 10000000)
+   * @invariant i === words.length - 1 || res[0] === words[words.length - 1]
+   * @invariant i >= 0 || res[res.length - 1] === words[0]
+   * @decreases i + 1
+   */
   for (let i = words.length - 1; i >= 0; i--) res.push(words[i]);
 
   return res;
@@ -3175,14 +3374,24 @@ function factorTwosAndFives(x) {
 }
 
 
-// Return the last 15 digits of the integer whose base 1e7 words are given.
+/**
+ * Return the last 15 digits of the integer whose base 1e7 words are given.
+ *
+ * @param {readonly int[]} digits
+ * @returns {int}
+ * @requires digits.length > 0 && digits.every((w) => 0 <= w && w < 10000000)
+ * @ensures range: 0 <= result && result < 1000000000000000
+ * @ensures lastWord: result % 10000000 === digits[digits.length - 1]
+ * @ensures twoWords: implies(digits.length === 2, result === digits[0] * 10000000 + digits[1])
+ */
 function getLast15Digits(digits) {
   const k = digits.length;
   const units = digits[k - 1];
   const middle = k > 1 ? digits[k - 2] : 0;
   const top = k > 2 ? digits[k - 3] % 10 : 0;
 
-  return units + middle * BASE + top * BASE * BASE;
+  /** @assert 0 <= units && units < 10000000 && 0 <= middle && middle < 10000000 && 0 <= top && top <= 9 */
+  return units + middle * 10000000 + top * 100000000000000;
 }
 
 
@@ -3215,7 +3424,18 @@ function finalise(x, sd, rm, isTruncated) {
 }
 
 
-// Unsigned. Exponential notation, with trailing zeros to `sd` significant digits if specified.
+/**
+ * Unsigned. Exponential notation, with trailing zeros to `sd` significant digits if specified.
+ *
+ * @param {{s: number, e: int, d: readonly int[] | null}} x
+ * @param {int | undefined} [sd]
+ * @returns {string}
+ * @requires x.d === null || x.d.length > 0 && x.d.every((w) => 0 <= w && w < 10000000) && (x.d.length === 1 || x.d[x.d.length - 1] !== 0)
+ * @requires x.s === 1 || x.s === -1 || Number.isNaN(x.s)
+ * @ensures nonFinite: implies(x.d === null, result === (Number.isNaN(x.s) ? 'NaN' : 'Infinity'))
+ * @ensures digits: implies(x.d !== null && sd !== undefined && sd > 1, result.length > sd + 3)
+ * @ensures exponent: implies(x.d !== null, result.includes(x.e < 0 ? 'e-' : 'e+'))
+ */
 function toStringExponential(x, sd) {
   if (!x.d) return nonFiniteToString(x);
 
@@ -3232,7 +3452,21 @@ function toStringExponential(x, sd) {
 }
 
 
-// Unsigned. Fixed-point notation, with trailing zeros to `sd` significant digits if specified.
+/**
+ * Unsigned. Fixed-point notation, with trailing zeros to `sd` significant digits if specified.
+ *
+ * @param {{s: number, e: int, d: readonly int[] | null}} x
+ * @param {int | undefined} [sd]
+ * @returns {string}
+ * @requires x.d === null || x.d.length > 0 && x.d.every((w) => 0 <= w && w < 10000000) && (x.d.length === 1 || x.d[x.d.length - 1] !== 0)
+ * @requires x.s === 1 || x.s === -1 || Number.isNaN(x.s)
+ * @requires -9000000000000000 <= x.e && x.e <= 9000000000000000
+ * @ensures nonFinite: implies(x.d === null, result === (Number.isNaN(x.s) ? 'NaN' : 'Infinity'))
+ * @ensures integerPart: implies(x.d !== null && x.e >= 0, result.length > x.e)
+ * @ensures fraction: implies(x.d !== null && x.e < 0, result.startsWith('0.') && result.length > 1 - x.e)
+ * @ensures digits: implies(x.d !== null && sd !== undefined && x.e >= 0 && sd > x.e + 1, result.length > sd)
+ * @ensures fractionDigits: implies(x.d !== null && sd !== undefined && x.e < 0, result.length >= 1 - x.e + sd)
+ */
 function toStringFixed(x, sd) {
   if (!x.d) return nonFiniteToString(x);
 
@@ -3275,7 +3509,17 @@ function getAngle(Ctor, k, s) {
 }
 
 
-// Calculate the base 10 exponent from the base 1e7 exponent.
+/**
+ * Calculate the base 10 exponent from the base 1e7 exponent.
+ *
+ * @param {readonly int[]} digits
+ * @param {int} e
+ * @returns {int}
+ * @requires digits.length > 0 && 0 <= digits[0] && digits[0] < 10000000
+ * @requires -1286700000000000 <= e && e <= 1286700000000000
+ * @ensures sameWord: e * 7 <= result && result <= e * 7 + 6
+ * @ensures lowest: (digits[0] < 10) === (result === e * 7)
+ */
 function getBase10Exponent(digits, e) {
 
   // Add the number of digits of the first word of the digits array.
@@ -3283,36 +3527,92 @@ function getBase10Exponent(digits, e) {
 }
 
 
-// Return the base 1e7 exponent of a number with base 10 exponent `e`.
+/**
+ * Return the base 1e7 exponent of a number with base 10 exponent `e`.
+ *
+ * @param {int} e
+ * @returns {int}
+ * @requires -9000000000000000 <= e && e <= 9000000000000000
+ * @ensures below: result * 7 <= e
+ * @ensures above: e < result * 7 + 7
+ */
 function getWordExponent(e) {
   return Math.floor(e / LOG_BASE);
 }
 
 
-// Return the only word of the number 10^e.
+/**
+ * Return the only word of the number 10^e.
+ *
+ * @param {int} e
+ * @returns {int}
+ * @requires -9000000000000000 <= e && e <= 9000000000000000
+ * @ensures range: 1 <= result && result <= 1000000
+ * @ensures exponent: (e - (result === 1 ? 0 : result === 10 ? 1 : result === 100 ? 2 : result === 1000 ? 3 : result === 10000 ? 4 : result === 100000 ? 5 : 6)) % 7 === 0
+ */
 function getPowerOfTenWord(e) {
   const k = e % LOG_BASE;
   return POWERS_OF_10[k < 0 ? LOG_BASE + k : k];
 }
 
 
-// Return the number of digits of the word `w`.
+/**
+ * Return the number of digits of the word `w`.
+ *
+ * @param {int} w
+ * @returns {int}
+ * @requires 0 <= w && w <= 10000000
+ * @ensures range: 1 <= result && result <= 8
+ * @ensures exact: result === (w < 10 ? 1 : w < 100 ? 2 : w < 1000 ? 3 : w < 10000 ? 4 : w < 100000 ? 5 : w < 1000000 ? 6 : w < 10000000 ? 7 : 8)
+ */
 function countDigits(w) {
   let n = 1, k = 10;
+  /**
+   * @invariant 1 <= n && n <= 8
+   * @invariant k === (n === 1 ? 10 : n === 2 ? 100 : n === 3 ? 1000 : n === 4 ? 10000 : n === 5 ? 100000 : n === 6 ? 1000000 : n === 7 ? 10000000 : 100000000)
+   * @invariant n === 1 || w >= (n === 2 ? 10 : n === 3 ? 100 : n === 4 ? 1000 : n === 5 ? 10000 : n === 6 ? 100000 : n === 7 ? 1000000 : 10000000)
+   * @decreases 8 - n
+   */
   for (; k <= w; k *= 10) n++;
   return n;
 }
 
 
-// Return the number of trailing zeros of the non-zero word `w`.
+/**
+ * Return the number of trailing zeros of the non-zero word `w`.
+ *
+ * @param {int} w
+ * @returns {int}
+ * @requires 0 < w && w < 10000000
+ * @ensures range: 0 <= result && result <= 6
+ * @ensures zeros: w % (result === 0 ? 1 : result === 1 ? 10 : result === 2 ? 100 : result === 3 ? 1000 : result === 4 ? 10000 : result === 5 ? 100000 : 1000000) === 0
+ * @ensures all: w % (result === 0 ? 10 : result === 1 ? 100 : result === 2 ? 1000 : result === 3 ? 10000 : result === 4 ? 100000 : result === 5 ? 1000000 : 10000000) !== 0
+ */
 function countTrailingZeros(w) {
   let n = 0, k = 10;
+  /**
+   * @invariant 0 <= n && n <= 6
+   * @invariant k === (n === 0 ? 10 : n === 1 ? 100 : n === 2 ? 1000 : n === 3 ? 10000 : n === 4 ? 100000 : n === 5 ? 1000000 : 10000000)
+   * @invariant w % (n === 0 ? 1 : n === 1 ? 10 : n === 2 ? 100 : n === 3 ? 1000 : n === 4 ? 10000 : n === 5 ? 100000 : 1000000) === 0
+   * @decreases 6 - n
+   */
   for (; w % k === 0; k *= 10) n++;
   return n;
 }
 
 
-// Return the number of decimal places of the number with the given digits and base 10 exponent.
+/**
+ * Return the number of decimal places of the number with the given digits and base 10 exponent.
+ *
+ * @param {readonly int[]} d
+ * @param {int} e
+ * @returns {int}
+ * @requires 0 < d.length && d.length <= 1000000000 && 0 <= d[d.length - 1] && d[d.length - 1] < 10000000
+ * @requires -9000000000000000 <= e && e <= 9000000000000000
+ * @requires implies(d[d.length - 1] === 0, d.length === 1 && e === 0)
+ * @ensures range: result >= 0
+ * @ensures integer: (result === 0) === (e >= (d.length - 1) * 7)
+ */
 function countDecimalPlaces(d, e) {
   const last = d.length - 1;
   const w = d[last];
@@ -3322,7 +3622,16 @@ function countDecimalPlaces(d, e) {
 }
 
 
-// Return true if the number with the given digits and base 10 exponent is an integer.
+/**
+ * Return true if the number with the given digits and base 10 exponent is an integer.
+ *
+ * @param {readonly int[]} d
+ * @param {int} e
+ * @returns {boolean}
+ * @requires 0 < d.length && d.length <= 1000000000
+ * @requires -9000000000000000 <= e && e <= 9000000000000000
+ * @ensures integer: result === (e >= (d.length - 1) * 7)
+ */
 function isWhole(d, e) {
   return getWordExponent(e) > d.length - 2;
 }
@@ -3353,6 +3662,17 @@ function getPi(sd) {
 }
 
 
+/**
+ * Return the number of significant digits, not counting trailing zeros.
+ *
+ * @param {readonly int[]} digits
+ * @returns {int}
+ * @requires 0 < digits.length && digits.length < 1000000000 && digits.every((w) => 0 <= w && w < 10000000)
+ * @requires digits.length === 1 || digits[0] > 0 && digits[digits.length - 1] > 0
+ * @ensures range: 1 <= result && result <= digits.length * 7
+ * @ensures lower: digits.length === 1 || result >= (digits.length - 2) * 7 + 2
+ * @ensures digit: implies(digits.length === 1 && digits[0] < 10, result === 1)
+ */
 function getPrecision(digits) {
   const last = digits.length - 1;
   const w = digits[last];
@@ -3366,6 +3686,13 @@ function getPrecision(digits) {
 }
 
 
+/**
+ * Return a string of `k` zeros, or an empty string if `k` is negative.
+ *
+ * @param {int} k
+ * @returns {string}
+ * @ensures length: result.length === Math.max(k, 0)
+ */
 function getZeroString(k) {
   let z = '';
   for (let i = 0; i < k; i++) z += '0';
@@ -3373,16 +3700,42 @@ function getZeroString(k) {
 }
 
 
-// Return the string of digits `str` without the trailing zeros after the first `min` digits.
+/**
+ * Return the string of digits `str` without the trailing zeros after the first `min` digits.
+ *
+ * @param {string} str
+ * @param {int} min
+ * @returns {string}
+ * @ensures prefix: str.startsWith(result)
+ * @ensures length: result.length >= Math.min(min, str.length)
+ * @ensures trimmed: implies(result.length > Math.max(min, 0), !result.endsWith('0'))
+ */
 function removeTrailingZeros(str, min) {
   let k = str.length;
+  /**
+   * @invariant 0 <= k && k <= str.length && k >= Math.min(min, str.length)
+   * @decreases k
+   */
   while (k > min && str.charAt(k - 1) === '0') k--;
   return str.slice(0, k);
 }
 
 
-// Return the string of integer digits `str` with `sep` between its groups. `size` is the size of the
-// last group and `secondary` that of the others, or 0 to use `size`. If `size` is 0 there are no groups.
+/**
+ * Return the string of integer digits `str` with `sep` between its groups. `size` is the size of the
+ * last group and `secondary` that of the others, or 0 to use `size`. If `size` is 0 there are no groups.
+ *
+ * @param {string} str
+ * @param {int} size
+ * @param {int} secondary
+ * @param {string} sep
+ * @returns {string}
+ * @requires size >= 0 && secondary >= 0 && size <= 1000000000 && secondary <= 1000000000
+ * @ensures none: implies(size === 0 || str.length <= size, result === str)
+ * @ensures digits: implies(sep === '', result === str)
+ * @ensures separated: implies(size > 0 && str.length > size, result.length > str.length || sep === '')
+ * @ensures lastGroup: implies(size > 0 && str.length > size, result.endsWith(sep + str.slice(str.length - size)))
+ */
 function groupDigits(str, size, secondary, sep) {
 
   // `i` is the number of integer digits to the left of the primary group.
@@ -3393,13 +3746,29 @@ function groupDigits(str, size, secondary, sep) {
   const next = secondary || size;
   let k = i % next || next;
   let res = str.slice(0, k);
+  /**
+   * @invariant 0 < k && k <= i
+   * @invariant (i - k) % next === 0
+   * @invariant res.length >= k
+   * @invariant implies(sep === '', res === str.slice(0, k))
+   * @decreases i - k
+   */
   for (; k < i; k += next) res += sep + str.slice(k, k + next);
 
   return res + sep + str.slice(i);
 }
 
 
-// Return true if `v` is an integer in the range `min` to `max` inclusive.
+/**
+ * Return true if `v` is an integer in the range `min` to `max` inclusive.
+ *
+ * @param {number} v
+ * @param {number} min
+ * @param {number} max
+ * @returns {boolean}
+ * @requires Number.isFinite(min) && Number.isFinite(max)
+ * @ensures integer: result === (Number.isInteger(v) && min <= v && v <= max)
+ */
 function isIntegerWithin(v, min, max) {
   return Math.floor(v) === v && v >= min && v <= max;
 }
@@ -3531,8 +3900,15 @@ function intPow(x, n, p) {
 }
 
 
-// Return the number of words that hold at least `p` digits plus 22 guard digits. The first word may
-// have only one digit.
+/**
+ * Return the number of words that hold at least `p` digits plus 22 guard digits. The first word may
+ * have only one digit.
+ *
+ * @param {int} p
+ * @returns {int}
+ * @requires 1 <= p && p <= 1000000000000
+ * @ensures digits: 7 * (result - 1) + 1 >= p + 22
+ */
 function getGuardedLength(p) {
   return Math.ceil(p / LOG_BASE) + 4;
 }
@@ -3609,6 +3985,15 @@ function isIntPow(x, n, str) {
 }
 
 
+/**
+ * Return 1 if the integer `n` is odd, otherwise 0.
+ *
+ * @param {{e: int, d: readonly int[]}} n
+ * @returns {int}
+ * @requires 0 <= n.e && n.e <= 9000000000000000 && n.d.every((w) => 0 <= w && w < 10000000)
+ * @ensures implicitZero: implies(n.e >= n.d.length * 7, result === 0)
+ * @ensures single: implies(n.e < 7 && n.d.length > 0, result === n.d[0] % 2)
+ */
 function isOdd(n) {
   const i = getWordExponent(n.e);
 
@@ -3891,7 +4276,14 @@ function multiplyBy(x, y) {
 }
 
 
-// ±Infinity, NaN.
+/**
+ * ±Infinity, NaN.
+ *
+ * @param {{s: number}} x
+ * @returns {string}
+ * @requires x.s === 1 || x.s === -1 || Number.isNaN(x.s)
+ * @ensures unsigned: result === (Number.isNaN(x.s) ? 'NaN' : 'Infinity')
+ */
 function nonFiniteToString(x) {
   // Unsigned.
   return x.s ? 'Infinity' : 'NaN';
@@ -3972,8 +4364,17 @@ function parseDigits(x, str, e, i) {
 }
 
 
-// Return the number of digits, 0 to 7, that come before the first full word of a number with base 10
-// exponent `e`.
+/**
+ * Return the number of digits, 0 to 7, that come before the first full word of a number with base 10
+ * exponent `e`.
+ *
+ * @param {int} e
+ * @returns {int}
+ * @requires -9000000000000000 <= e && e <= 9000000000000000
+ * @ensures range: 0 <= result && result <= 7
+ * @ensures aligned: (e + 1 - result) % 7 === 0
+ * @ensures fraction: implies(e < 0, result > 0)
+ */
 function getFirstWordLength(e) {
   const i = (e + 1) % LOG_BASE;
   return e < 0 ? i + LOG_BASE : i;
@@ -4328,9 +4729,29 @@ function roundTo(x, sd, rm, isTruncated) {
 }
 
 
-// Return true if the magnitude of a value is to be rounded up. `rd` is its rounding digit, `half` is
-// half the base, `hasMore` is whether there are non-zero digits after the rounding digit, `isOddBefore`
-// is whether the digit before the rounding digit is odd, and `rm` is the rounding mode.
+/**
+ * Return true if the magnitude of a value is to be rounded up. `rd` is its rounding digit, `half` is
+ * half the base, `hasMore` is whether there are non-zero digits after the rounding digit, `isOddBefore`
+ * is whether the digit before the rounding digit is odd, and `rm` is the rounding mode.
+ *
+ * @param {int} rd
+ * @param {int} half
+ * @param {boolean} hasMore
+ * @param {boolean} isOddBefore
+ * @param {int} rm
+ * @param {boolean} isNeg
+ * @returns {boolean}
+ * @requires half === 1 || half === 4 || half === 5 || half === 8
+ * @requires 0 <= rd && rd < 2 * half && 0 <= rm && rm <= 8
+ * @ensures exact: implies(rd === 0 && !hasMore, !result)
+ * @ensures up: implies(rm === 0, result === (rd > 0 || hasMore))
+ * @ensures down: implies(rm === 1, !result)
+ * @ensures ceil: implies(rm === 2, result === (!isNeg && (rd > 0 || hasMore)))
+ * @ensures floor: implies(rm === 3, result === (isNeg && (rd > 0 || hasMore)))
+ * @ensures nearestAbove: implies(rm >= 4 && (rd > half || rd === half && hasMore), result)
+ * @ensures nearestBelow: implies(rm >= 4 && rd < half, !result)
+ * @ensures tie: implies(rm >= 4 && rd === half && !hasMore, result === (rm === 4 || rm === 6 && isOddBefore || rm === 7 && !isNeg || rm === 8 && isNeg))
+ */
 function shouldRoundUp(rd, half, hasMore, isOddBefore, rm, isNeg) {
   return rm < 4
     ? (rd > 0 || hasMore) && (rm === 0 || rm === (isNeg ? 3 : 2))
@@ -4656,9 +5077,25 @@ function taylorSeries(n, x, y, p, isHyperbolic) {
 }
 
 
-// Exponent e must be positive and non-zero.
+/**
+ * Exponent e must be positive and non-zero.
+ *
+ * @param {int} b
+ * @param {int} e
+ * @returns {int}
+ * @requires (b === 4 || b === 5) && 1 <= e && e <= 16
+ * @ensures first: implies(e === 1, result === b)
+ * @ensures second: implies(e === 2, result === b * b)
+ * @ensures range: b <= result && result <= 152587890625
+ * @ensures multiple: result % b === 0
+ */
 function tinyPow(b, e) {
   let n = b;
+  /**
+   * @invariant 1 <= i && i <= e && n >= b && n % b === 0 && (i > 1 || n === b) && (i !== 2 || n === b * b)
+   * @invariant n <= (i === 1 ? 5 : i === 2 ? 25 : i === 3 ? 125 : i === 4 ? 625 : i === 5 ? 3125 : i === 6 ? 15625 : i === 7 ? 78125 : i === 8 ? 390625 : i === 9 ? 1953125 : i === 10 ? 9765625 : i === 11 ? 48828125 : i === 12 ? 244140625 : i === 13 ? 1220703125 : i === 14 ? 6103515625 : i === 15 ? 30517578125 : 152587890625)
+   * @decreases e - i
+   */
   for (let i = 1; i < e; i++) n *= b;
   return n;
 }
@@ -4756,8 +5193,18 @@ function toLessThanHalfPi(x, p) {
 }
 
 
-// Return the quadrant, 1 to 4, of an angle. Its absolute value is a multiple of pi, odd if `isOddT`, plus
-// a remainder in the range 0 to pi, which is more than half pi if `isOver`.
+/**
+ * Return the quadrant, 1 to 4, of an angle. Its absolute value is a multiple of pi, odd if `isOddT`, plus
+ * a remainder in the range 0 to pi, which is more than half pi if `isOver`.
+ *
+ * @param {boolean} isOver
+ * @param {boolean} isOddT
+ * @param {boolean} isNeg
+ * @returns {int}
+ * @ensures range: 1 <= result && result <= 4
+ * @ensures sine: result > 2 === (isOddT !== isNeg)
+ * @ensures cosine: (result === 2 || result === 3) === (isOver !== isOddT)
+ */
 function getQuadrant(isOver, isOddT, isNeg) {
   return isOver
     ? isOddT ? (isNeg ? 1 : 4) : (isNeg ? 3 : 2)
@@ -5926,13 +6373,32 @@ function random(sd) {
 }
 
 
-// Return the 31-bit integer in the four bytes that start at index `i`, the first of which is the lowest.
+/**
+ * Return the 31-bit integer in the four bytes that start at index `i`, the first of which is the lowest.
+ *
+ * @param {readonly uint8[]} d
+ * @param {int} i
+ * @returns {int}
+ * @requires 0 <= i && i < d.length - 3
+ * @ensures range: 0 <= result && result < 2147483648
+ * @ensures lowest: result % 256 === d[i]
+ */
 function readUint31(d, i) {
   return d[i] + (d[i + 1] << 8) + (d[i + 2] << 16) + ((d[i + 3] & 0x7f) << 24);
 }
 
 
-// Return the word `w` with all but the first `n` of its 7 digits, 1 to 6, replaced by zeros.
+/**
+ * Return the word `w` with all but the first `n` of its 7 digits, 1 to 6, replaced by zeros.
+ *
+ * @param {int} w
+ * @param {int} n
+ * @returns {int}
+ * @requires 0 <= w && w < 10000000 && 1 <= n && n <= 6
+ * @ensures range: 0 <= result && result <= w && w - result < 1000000
+ * @ensures one: implies(n === 1, result % 1000000 === 0)
+ * @ensures six: implies(n === 6, result % 10 === 0 && w - result < 10)
+ */
 function keepLeadingDigits(w, n) {
   return w - w % POWERS_OF_10[LOG_BASE - n];
 }
@@ -5981,7 +6447,17 @@ function sign(x) {
 }
 
 
-// Return the sign of the Decimal `x` as `sign` does.
+/**
+ * Return the sign of the Decimal `x` as `sign` does.
+ *
+ * @param {{s: number, d: readonly int[] | null}} x
+ * @returns {number}
+ * @requires x.d === null || x.d.length > 0
+ * @requires x.s === 1 || x.s === -1 || Number.isNaN(x.s) && x.d === null
+ * @ensures nan: Number.isNaN(result) === Number.isNaN(x.s)
+ * @ensures zero: implies(x.d !== null && x.d[0] === 0, Object.is(result, x.s < 0 ? -0 : 0))
+ * @ensures nonzero: implies(!Number.isNaN(x.s) && (x.d === null || x.d[0] !== 0), result === x.s)
+ */
 function getSign(x) {
   return x.d ? (x.d[0] ? x.s : 0 * x.s) : x.s || NaN;
 }
@@ -6036,9 +6512,30 @@ function sub(x, y) {
 }
 
 
+/**
+ * Compare the first `ai + 1` entries of the sparse sum `a` with the first `bi + 1` entries of `b`. Each
+ * entry is a word `val` at the base 1e7 exponent `pos`, in ascending order of exponent.
+ *
+ * @param {readonly {pos: int, val: int}[]} a
+ * @param {int} ai
+ * @param {readonly {pos: int, val: int}[]} b
+ * @param {int} bi
+ * @returns {int}
+ * @requires -1 <= ai && -1 <= bi && ai < a.length && bi < b.length
+ * @ensures range: result === 1 || result === 0 || result === -1
+ * @ensures empty: implies(ai < 0 && bi < 0, result === 0)
+ * @ensures bEmpty: implies(ai >= 0 && bi < 0, result === 1)
+ * @ensures aEmpty: implies(ai < 0 && bi >= 0, result === -1)
+ * @ensures highest: implies(ai >= 0 && bi >= 0 && a[ai].pos !== b[bi].pos, result === (a[ai].pos > b[bi].pos ? 1 : -1))
+ */
 function compareSparseSum(a, ai, b, bi) {
   let i = ai, j = bi;
 
+  /**
+   * @invariant -1 <= i && i <= ai && -1 <= j && j <= bi && ai - i === bi - j
+   * @invariant i === ai || ai >= 0 && bi >= 0 && a[ai].pos === b[bi].pos
+   * @decreases i + 1
+   */
   while (i >= 0 && j >= 0) {
     if (a[i].pos !== b[j].pos) return a[i].pos > b[j].pos ? 1 : -1;
     if (a[i].val !== b[j].val) return a[i].val > b[j].val ? 1 : -1;
