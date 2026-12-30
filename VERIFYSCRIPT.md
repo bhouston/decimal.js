@@ -3,10 +3,8 @@
 This branch adds [VerifyScript](https://verifyscript.org) contracts to the digit calculations of `decimal.mjs`, the ES module.
 
 ```sh
-npx verifyscript@0.0.22 check --isolated decimal.mjs
+npm run verify
 ```
-
-The check verifies 41 functions with no diagnostics. It takes about one minute.
 
 VerifyScript cannot check methods on a prototype, functions that use `this` outside a class, or functions that create or change a Decimal. The branch therefore moves calculations into small functions in the same file. The public methods use them. For example, `plus` uses `addWords`, and `times` uses `multiplyWords`.
 

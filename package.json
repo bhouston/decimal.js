@@ -58,7 +58,12 @@
     "email": "M8ch88l@gmail.com"
   },
   "license": "MIT",
+  "devDependencies": {
+    "verifyscript": "0.0.24"
+  },
   "scripts": {
+    "vsc": "vsc",
+    "verify": "vsc",
     "test": "node ./test/test.js",
     "test:slow": "node ./test/extra/slow.js",
     "test:exact": "node ./test/extra/exactTest.js",
