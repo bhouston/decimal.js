@@ -6651,40 +6651,49 @@ function compareSparseSum(a, ai, b, bi) {
 
 
 function normaliseSparseSum(entries) {
-  var carry = 0,
-    carryPos = 0,
-    i = 0,
-    len = entries.length,
-    out = [],
-    pos, val;
-
-  if (!len) return out;
-
   entries.sort(function (a, b) {
     return a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : 0;
   });
 
-  while (i < len || carry) {
-    if (carry && (i >= len || entries[i].pos > carryPos)) {
-      pos = carryPos;
-      val = carry;
-    } else {
-      pos = entries[i].pos;
-      val = carry && pos === carryPos ? carry : 0;
-    }
+  return mergeSparseSum(entries);
+}
+
+
+/**
+ * Return the sparse sum of the entries `sorted`, whose exponents are in ascending order: at most one entry
+ * for each exponent, in the same order, with each word in the range 1 to 1e7 - 1.
+ */
+function mergeSparseSum(sorted) {
+  /** @type {{pos: int, val: int}[]} */
+  const out = [];
+  /** @type {int} */
+  let carry = 0;
+  /** @type {int} */
+  let carryPos = 0;
+  let i = 0;
+
+  while (i < sorted.length || carry > 0) {
+    const isCarry = carry > 0 && (i >= sorted.length || sorted[i].pos > carryPos);
+    const pos = isCarry ? carryPos : sorted[i].pos;
+    /** @type {int} */
+    let val = carry > 0 && pos === carryPos ? carry : 0;
+    const first = i;
+    const before = carry;
 
     carry = 0;
-    while (i < len && entries[i].pos === pos) {
-      val += entries[i++].val;
+    while (i < sorted.length && sorted[i].pos === pos) {
+      val += sorted[i].val;
+      i++;
       if (val >= 1e15) {
-        carry += mathfloor(val / BASE);
-        val %= BASE;
+        carry += Math.floor(val / 10000000);
+        val %= 10000000;
       }
     }
 
-    carry += mathfloor(val / BASE);
-    val %= BASE;
-    if (val) out.push({ pos: pos, val: val });
+    const q = Math.floor(val / 10000000);
+    carry += q;
+    val -= q * 10000000;
+    if (val > 0) out.push({ pos: pos, val: val });
     carryPos = pos + 1;
   }
 
