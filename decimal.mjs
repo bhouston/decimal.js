@@ -6662,6 +6662,15 @@ function normaliseSparseSum(entries) {
 /**
  * Return the sparse sum of the entries `sorted`, whose exponents are in ascending order: at most one entry
  * for each exponent, in the same order, with each word in the range 1 to 1e7 - 1.
+ *
+ * @param {readonly {pos: int, val: int}[]} sorted
+ * @returns {readonly {pos: int, val: int}[]}
+ * @requires sorted.length <= 10000000
+ * @requires sorted.every((s) => 0 < s.val && s.val < 10000000 && -2000000000000000 <= s.pos && s.pos <= 2000000000000000)
+ * @requires sorted.every((s, k) => k === 0 || sorted[k - 1].pos <= s.pos)
+ * @ensures words: result.every((s) => 0 < s.val && s.val < 10000000)
+ * @ensures ascending: result.every((s, k) => k === 0 || result[k - 1].pos < s.pos)
+ * @ensures single: implies(sorted.length === 1, result.length === 1 && result[0].pos === sorted[0].pos && result[0].val === sorted[0].val)
  */
 function mergeSparseSum(sorted) {
   /** @type {{pos: int, val: int}[]} */
@@ -6672,6 +6681,17 @@ function mergeSparseSum(sorted) {
   let carryPos = 0;
   let i = 0;
 
+  /**
+   * @invariant 0 <= i && i <= sorted.length && 0 <= carry && carry <= i
+   * @invariant -2000000000000000 <= carryPos && carryPos + (carry >= 10000000 ? 2 : carry > 0 ? 1 : 0) <= 2000000000000001 + 3 * i
+   * @invariant out.length + (carry >= 10000000 ? 2 : carry > 0 ? 1 : 0) <= 3 * i
+   * @invariant out.every((s) => 0 < s.val && s.val < 10000000)
+   * @invariant sorted.length !== 1 || i === 0 || carry === 0 && out.length === 1 && out[0].pos === sorted[0].pos && out[0].val === sorted[0].val
+   * @invariant out.every((s, k) => k === 0 || out[k - 1].pos < s.pos)
+   * @invariant out.length === 0 || out[out.length - 1].pos < carryPos
+   * @invariant i === 0 || i === sorted.length || sorted[i].pos >= carryPos
+   * @decreases (sorted.length - i) * 10000000 + carry
+   */
   while (i < sorted.length || carry > 0) {
     const isCarry = carry > 0 && (i >= sorted.length || sorted[i].pos > carryPos);
     const pos = isCarry ? carryPos : sorted[i].pos;
@@ -6681,6 +6701,14 @@ function mergeSparseSum(sorted) {
     const before = carry;
 
     carry = 0;
+    /**
+     * @invariant first <= i && i <= sorted.length && 0 <= val && val <= before + (i - first) * 10000000 && carry === 0
+     * @invariant isCarry || i > first || i < sorted.length && sorted[i].pos === pos
+     * @invariant i > first || val === (before > 0 && pos === carryPos ? before : 0)
+     * @invariant sorted.length !== 1 || first !== 0 || i === 0 || val === sorted[0].val
+     * @invariant i === sorted.length || sorted[i].pos >= pos
+     * @decreases sorted.length - i
+     */
     while (i < sorted.length && sorted[i].pos === pos) {
       val += sorted[i].val;
       i++;
