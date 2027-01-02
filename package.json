@@ -59,7 +59,7 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "verifyscript": "0.0.24"
+    "verifyscript": "0.0.26"
   },
   "scripts": {
     "vsc": "vsc",
